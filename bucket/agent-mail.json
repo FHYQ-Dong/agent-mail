@@ -1,0 +1,15 @@
+{
+  "notes": "Run agent-mail tui, or preview your Codex setup using agent-mail setup codex.",
+  "version": "0.3.0",
+  "homepage": "https://github.com/FHYQ-Dong/agent-mail",
+  "bin": "agent-mail.exe",
+  "architecture": {
+    "64bit": {
+      "hash": "08f1531f083aa2fe1bfca21cbfcb0ac82fe0a1e6004b265eb330bacfada4dfff",
+      "url": "https://github.com/FHYQ-Dong/agent-mail/releases/download/v0.3.0/agent-mail-0.3.0-windows-x64.zip"
+    }
+  },
+  "description": "Agent Mail CLI, TUI, MCP, encrypted sync and optional Codex wake launcher",
+  "license": "MIT",
+  "persist": "data"
+}

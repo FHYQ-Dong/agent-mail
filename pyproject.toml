@@ -1,0 +1,34 @@
+[project]
+name = "agent-mail"
+version = "0.1.0"
+description = "Local session messaging for agent harnesses"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp==1.30.0",
+    "cryptography>=51,<52",
+    "pywin32>=306; sys_platform == 'win32'",
+    "httpx>=0.27,<1",
+    "uvicorn>=0.31",
+    "wsproto>=1.2,<2",
+    "websockets>=15,<17",
+]
+
+[project.scripts]
+agent-mail-log = "agent_mail.log_cli:main"
+agent-mail-wake = "agent_mail.wake_cli:main"
+agent-mail-codex = "agent_mail.native_stdio:main"
+agent-mail-daemon = "agent_mail.sync.daemon:main"
+agent-mail-sync = "agent_mail.sync.client:main"
+agent-mail-channel = "agent_mail.adapters.channel:main"
+agent-mail = "agent_mail.auto_mail:main"
+agent-mail-mcp = "agent_mail.lab_mailbox:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.15"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["ruff>=0.11"]
+
+[tool.ruff]
+line-length = 110

@@ -1,0 +1,21 @@
+x-run: &run
+  image: agent-mail-codex-lab:local
+  entrypoint: ["python", "/app/codex_actor.py"]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 512
+  cpus: 2
+  mem_limit: 1536m
+
+x-files: &files
+  - ./codex_actor.py:/app/codex_actor.py:ro
+  - ../scripts/codex_pair.py:/app/codex_pair.py:ro
+  - ../scripts/board_probe.py:/app/board_probe.py:ro
+
+services:
+  alice:
+    <<: *run
+    volumes: *files
+  bob:
+    <<: *run
+    volumes: *files

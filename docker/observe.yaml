@@ -1,0 +1,8 @@
+services:
+  relay:
+    volumes:
+      - ./observe.py:/app/observe.py:ro
+  bob:
+    entrypoint: ["python", "/app/observe.py"]
+    volumes:
+      - ./observe.py:/app/observe.py:ro

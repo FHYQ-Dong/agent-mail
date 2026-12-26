@@ -1,0 +1,48 @@
+# Optional override for lab.py --multi. Each client reaches only the relay.
+x-load: &load
+  image: agent-mail-lab:local
+  pull_policy: never
+  working_dir: /state
+  init: true
+  entrypoint: ["python", "/app/multi.py"]
+  logging:
+    driver: none
+
+services:
+  relay:
+    networks: [net_c, net_d]
+  alice:
+    entrypoint: ["python", "/app/multi.py"]
+    volumes:
+      - ./multi.py:/app/multi.py:ro
+  bob:
+    entrypoint: ["python", "/app/multi.py"]
+    volumes:
+      - ./multi.py:/app/multi.py:ro
+  carol:
+    <<: *load
+    command: [carol]
+    networks: [net_c]
+    volumes:
+      - carol:/state
+      - ./multi.py:/app/multi.py:ro
+      - ./node.py:/app/node.py:ro
+      - ../src/agent_mail:/app/src/agent_mail:ro
+  dave:
+    <<: *load
+    command: [dave]
+    networks: [net_d]
+    volumes:
+      - dave:/state
+      - ./multi.py:/app/multi.py:ro
+      - ./node.py:/app/node.py:ro
+      - ../src/agent_mail:/app/src/agent_mail:ro
+
+networks:
+  net_c:
+    internal: true
+  net_d:
+    internal: true
+volumes:
+  carol:
+  dave:

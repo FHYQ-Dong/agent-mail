@@ -1,0 +1,11 @@
+FROM agent-mail-lab:local
+COPY wheels /codex-wheels
+COPY requirements.txt /codex-requirements.txt
+RUN pip install --no-index --find-links=/codex-wheels --require-hashes -r /codex-requirements.txt \
+    && pip check \
+    && echo /app/src > /usr/local/lib/python3.11/site-packages/agent_mail.pth
+COPY --chmod=755 vendor /opt/codex
+COPY --chmod=755 entry /usr/local/bin
+ENV PATH=/opt/codex/bin:/opt/codex/codex-path:${PATH}
+ENV HOME=/state/home CODEX_HOME=/state/home/.codex
+RUN codex --version && python -I -c "import mcp"

@@ -1,0 +1,60 @@
+name: Build Agent Mail
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify version
+        shell: bash
+        run: |
+          version=$(awk -F'"' '/^version = / {print $2;exit}' native/Cargo.toml)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "v$version" = "$GITHUB_REF_NAME"; fi
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build Windows MSVC
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS='-Ctarget-feature=+crt-static'
+          cargo test --manifest-path native/Cargo.toml --locked --release
+          if ($LASTEXITCODE) { throw 'Tests failed' }
+          ./scripts/package-scoop.ps1 -Toolchain msvc -ReleaseBase "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:APP_VERSION"
+      - name: Build Linux
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --manifest-path native/Cargo.toml --locked --release
+          sh scripts/package-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.os }}
+          path: dist/
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum scoop/*.zip linux/*.tar.gz | sed -E 's#  (scoop|linux)/#  #' > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes scoop/* linux/* SHA256SUMS

@@ -1,0 +1,47 @@
+x-base: &base
+  image: agent-mail-lab:local
+  pull_policy: never
+  working_dir: /state
+  init: true
+  entrypoint: ["python", "/app/node.py"]
+  logging:
+    driver: none
+
+services:
+  relay:
+    <<: *base
+    command: [relay]
+    networks: [net_a, net_b]
+    volumes:
+      - relay:/state
+      - ./node.py:/app/node.py:ro
+      - ../worker/probe.py:/app/worker/probe.py:ro
+      - ../worker/fixture.mjs:/app/worker/fixture.mjs:ro
+      - ../worker/queue.mjs:/app/worker/queue.mjs:ro
+      - ../worker/relay.mjs:/app/worker/relay.mjs:ro
+  alice:
+    <<: *base
+    command: [alice]
+    networks: [net_a]
+    volumes:
+      - alice:/state
+      - ./node.py:/app/node.py:ro
+      - ../src/agent_mail:/app/src/agent_mail:ro
+  bob:
+    <<: *base
+    command: [bob]
+    networks: [net_b]
+    volumes:
+      - bob:/state
+      - ./node.py:/app/node.py:ro
+      - ../src/agent_mail:/app/src/agent_mail:ro
+
+networks:
+  net_a:
+    internal: true
+  net_b:
+    internal: true
+volumes:
+  relay:
+  alice:
+  bob:

@@ -1,0 +1,336 @@
+mod channel;
+mod daemon;
+mod device;
+mod mail;
+mod tui;
+mod wake;
+mod wake_bridge;
+
+const USER_AGENT: &str = concat!("agent-mail/", env!("CARGO_PKG_VERSION"));
+use anyhow::{Context, Result, bail, ensure};
+use clap::{Parser, Subcommand};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+use toml_edit::{Array, DocumentMut, Table, value};
+
+#[derive(Parser)]
+#[command(version, about = "Agent Mail · portable local messaging")]
+struct Cli {
+    #[arg(long, global = true)]
+    data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    action: Action,
+}
+#[derive(Subcommand)]
+enum Action {
+    /// Run the Claude Code notification channel
+    Channel(channel::Args),
+    /// Run the stdio MCP server (Codex threadId or a fixed harness/session)
+    Mcp {
+        #[arg(long,value_parser=["agent","host","compat"])]
+        role: Option<String>,
+        #[arg(long, requires = "session")]
+        harness: Option<String>,
+        #[arg(long, requires = "harness")]
+        session: Option<String>,
+    },
+    /// Print the Codex config or install it with --apply
+    Setup {
+        #[arg(value_parser=["codex"])]
+        host: String,
+        #[arg(long)]
+        apply: bool,
+        #[command(flatten)]
+        options: wake::Setup,
+    },
+    /// Show known mailboxes
+    Sessions {
+        #[arg(default_value = "")]
+        query: String,
+    },
+    /// Read local history without marking messages fetched
+    Log {
+        #[arg(long)]
+        mailbox: String,
+        #[arg(long)]
+        follow: bool,
+        #[arg(long,default_value_t=20,value_parser=clap::value_parser!(i64).range(1..=500))]
+        limit: i64,
+    },
+    /// Show active storage path
+    Status,
+    /// Exchange encrypted messages. Watch via WebSocket with HTTP fallback
+    Sync {
+        #[arg(long,conflicts_with_all=["resume","watch"])]
+        pause: bool,
+        #[arg(long, conflicts_with = "watch")]
+        resume: bool,
+        #[arg(long)]
+        watch: bool,
+        /// Recheck quarantined packets against current local trust without contacting the relay
+        #[arg(long, conflicts_with_all=["pause","resume","watch"])]
+        retry_rejected: bool,
+    },
+    /// Device identity and tenant enrollment
+    Device {
+        #[command(subcommand)]
+        command: device::Action,
+    },
+    /// Interactive terminal menu
+    Tui {
+        #[arg(long)]
+        lang: Option<String>,
+    },
+    /// Manage automatic wake permissions for local Codex sessions
+    Wake {
+        #[command(subcommand)]
+        command: wake::Action,
+    },
+}
+
+fn executable() -> Result<PathBuf> {
+    let exe = env::current_exe()?;
+    let current = exe
+        .parent()
+        .unwrap()
+        .with_file_name("current")
+        .join("agent-mail.exe");
+    if current.canonicalize().ok() == Some(exe.canonicalize()?) {
+        Ok(current)
+    } else {
+        Ok(exe)
+    }
+}
+
+// Codex filters the environment of stdio servers. Forward names only and
+// leave explicit per-server values (which can contain credentials) alone.
+fn add_proxy_vars(entry: &mut dyn toml_edit::TableLike) -> Result<Array> {
+    let mut added = Array::new();
+    let names = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"];
+    for name in names.iter().map(|s| s.to_string()).chain(
+        names
+            .iter()
+            .filter(|_| cfg!(unix))
+            .map(|s| s.to_ascii_lowercase()),
+    ) {
+        if entry
+            .get("env")
+            .and_then(|v| v.as_table_like())
+            .is_some_and(|env| env.iter().any(|(k, _)| k.eq_ignore_ascii_case(&name)))
+        {
+            continue;
+        }
+        if !entry.contains_key("env_vars") {
+            entry.insert("env_vars", value(Array::new()));
+        }
+        let vars = entry
+            .get_mut("env_vars")
+            .and_then(|i| i.as_array_mut())
+            .context("Expected session_mail.env_vars array")?;
+        if !vars
+            .iter()
+            .filter_map(|v| v.as_str())
+            .any(|k| k == name || (cfg!(windows) && k.eq_ignore_ascii_case(&name)))
+        {
+            vars.push(name.as_str());
+            added.push(name.as_str());
+        }
+    }
+    Ok(added)
+}
+
+fn setup(
+    exe: &Path,
+    custom: Option<&Path>,
+    db: &Path,
+    apply: bool,
+    options: &wake::Setup,
+) -> Result<()> {
+    let path = wake::home()?.join("config.toml");
+    let original = wake::Edit::read(&path)?;
+    let mut doc = original
+        .as_deref()
+        .unwrap_or("")
+        .trim_start_matches('\u{feff}')
+        .parse::<DocumentMut>()?;
+    let mut args = Array::new();
+    args.push("mcp");
+    if let Some(d) = custom {
+        args.push("--data-dir");
+        args.push(d.to_str().context("Invalid path")?);
+    }
+    let mut entry = Table::new();
+    entry["command"] = value(exe.to_str().context("Invalid executable path")?);
+    entry["args"] = value(args);
+    entry["startup_timeout_sec"] = value(30);
+    if !doc.contains_key("mcp_servers") {
+        doc["mcp_servers"] = toml_edit::Item::Table(Table::new());
+    }
+    let servers = doc["mcp_servers"]
+        .as_table_mut()
+        .context("Check existing mcp_servers manually")?;
+    if servers.contains_key("session_mail") {
+        let existing = &servers["session_mail"];
+        let matches = existing.get("command").and_then(|s| s.as_str()) == exe.to_str()
+            && existing
+                .get("args")
+                .and_then(|i| i.as_array())
+                .is_some_and(|a| {
+                    a.iter().map(|v| v.as_str()).eq(entry["args"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|v| v.as_str()))
+                });
+        ensure!(
+            matches,
+            "session_mail already configured for another command. No changes made"
+        );
+        let existing = servers["session_mail"]
+            .as_table_like_mut()
+            .context("Expected session_mail table")?;
+        let added = add_proxy_vars(existing)?;
+        ensure!(
+            options.wake || !added.is_empty(),
+            "session_mail already configured. No changes made"
+        );
+        println!(
+            "{}\nKeep existing session_mail settings. Add env_vars: {added}",
+            path.display()
+        );
+    } else {
+        add_proxy_vars(&mut entry)?;
+        println!("{}\n[mcp_servers.session_mail]\n{entry}", path.display());
+        servers["session_mail"] = toml_edit::Item::Table(entry);
+    }
+    let mut edits = Vec::new();
+    if options.wake {
+        if !doc.contains_key("features") {
+            doc["features"] = toml_edit::Item::Table(Table::new());
+        }
+        let features = doc["features"]
+            .as_table_like_mut()
+            .context("Expected features table")?;
+        for name in ["multi_agent_v2", "wake_on_agent_messages"] {
+            if let Some(old) = features.get_mut(name) {
+                let decor = old.as_value().context("Expected boolean")?.decor().clone();
+                ensure!(old.is_bool(), "Expected boolean");
+                let mut enabled = toml_edit::Value::from(true);
+                *enabled.decor_mut() = decor;
+                *old = toml_edit::Item::Value(enabled);
+            } else {
+                features.insert(name, value(true));
+            }
+        }
+        println!("[features]\nmulti_agent_v2 = true\nwake_on_agent_messages = true");
+        edits = wake::plan(exe, db, options)?;
+    }
+    if !apply {
+        return Ok(());
+    }
+    edits.insert(0, wake::Edit::new(path, original, doc.to_string()));
+    wake::apply(edits)?;
+    println!("Reload Codex to activate session_mail.");
+    if options.wake {
+        println!("Automatic wakes require explicit permission: agent-mail wake allow title:NAME");
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    #[cfg(unix)]
+    // Before starting threads, restrict new database and credential files to the current user.
+    unsafe {
+        libc::umask(0o077);
+    }
+    if wake::is_launcher(&env::current_exe()?) {
+        std::process::exit(wake_bridge::run()?);
+    }
+    let cli = Cli::parse();
+    let exe = executable()?;
+    let custom = cli
+        .data_dir
+        .or_else(|| env::var_os("AGENT_MAIL_DATA").map(PathBuf::from));
+    let data = custom
+        .clone()
+        .unwrap_or_else(|| exe.parent().unwrap().join("data"));
+    ensure!(data.is_absolute(), "Use an absolute data directory");
+    let db = data.join("agent-mail.sqlite3");
+    match cli.action {
+        Action::Setup { apply, options, .. } => {
+            setup(&exe, custom.as_deref(), &db, apply, &options)
+        }
+        Action::Log {
+            mailbox,
+            follow,
+            limit,
+        } => mail::log(&db, &mailbox, follow, limit),
+        Action::Sync { pause: true, .. } => device::pause(&db, true),
+        Action::Sync { resume: true, .. } => device::pause(&db, false),
+        Action::Status => {
+            println!("Auto sync configured: {}", device::configured(&db));
+            println!("Database {}\nExists {}", db.display(), db.is_file());
+            Ok(())
+        }
+        action => {
+            fs::create_dir_all(&data)?;
+            let mut conn = mail::open(&db)?;
+            match action {
+                Action::Channel(args) => channel::serve(&db, &mut conn, args),
+                Action::Mcp {
+                    harness,
+                    session,
+                    role,
+                } => {
+                    let binding = if let (Some(h), Some(s)) = (harness, session) {
+                        ensure!(
+                            h.len() <= 48
+                                && h.starts_with(|c: char| c.is_ascii_lowercase())
+                                && h.bytes().all(|c| c.is_ascii_lowercase()
+                                    || c.is_ascii_digit()
+                                    || b"_-".contains(&c))
+                                && !s.trim().is_empty()
+                                && s.len() <= 512
+                                && !s.chars().any(char::is_control),
+                            "Invalid session"
+                        );
+                        Some(if h == "codex" {
+                            uuid::Uuid::parse_str(&s)?.to_string()
+                        } else {
+                            format!("{h}:{s}")
+                        })
+                    } else {
+                        None
+                    };
+                    let _sync = daemon::start(&db);
+                    let default = if binding.is_some() { "agent" } else { "compat" };
+                    mail::serve(&mut conn, binding, role.as_deref().unwrap_or(default))
+                }
+                Action::Sessions { query } => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&mail::sessions(&conn, &query)?)?
+                    );
+                    Ok(())
+                }
+                Action::Sync {
+                    watch,
+                    retry_rejected,
+                    ..
+                } => device::run(
+                    &db,
+                    device::Action::Sync {
+                        watch,
+                        retry_rejected,
+                    },
+                ),
+                Action::Device { command } => device::run(&db, command),
+                Action::Tui { lang } => tui::run(&db, lang.as_deref()),
+                Action::Wake { command } => wake::manage(&db, &mut conn, command),
+                _ => bail!("Unknown action"),
+            }
+        }
+    }
+}
