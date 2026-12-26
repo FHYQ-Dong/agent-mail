@@ -1,6 +1,6 @@
 # Agent Mail
 
-让 Codex、Claude Code 和 DeepSeek Harness 的会话通过本机邮箱异步收发、回复和确认。Rust 0.3.0 提供 Windows x64 Scoop 包和 Linux x86_64 / ARM64 压缩包，运行客户端无需 Python。本机使用不需要 Worker。
+让 Codex、Claude Code 和 DeepSeek Harness 的会话通过本机邮箱异步收发、回复和确认。Rust 客户端支持 Windows x64、Linux x86_64 / ARM64、macOS Apple Silicon / Intel。运行客户端无需 Python，本机使用不需要 Worker。
 
 ## 从 GitHub 安装
 

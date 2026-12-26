@@ -1,6 +1,8 @@
 # Rust 版 Codex 自动唤醒
 
-Windows 和 Linux 都使用同一份 Rust 代码。Windows 已用原版 Codex CLI 0.180.0 和现有 codex-proxy.exe 分别做本地模拟模型验收。安装包内的 agent-mail 与 agent-mail-codex 两个入口都要保留。普通 CLI 交互终端不自动获得唤醒功能，以下流程用于连接 stdio App Server 的 VS Code。
+Windows、Linux 和 macOS 使用同一份 Rust 代码。Windows 已用原版 Codex CLI 0.180.0 和现有 codex-proxy.exe 分别做本地模拟模型验收。安装包内的 agent-mail 与 agent-mail-codex 两个入口都要保留。普通 CLI 交互终端不自动获得唤醒功能，以下流程用于连接 stdio App Server 的 VS Code。
+
+macOS 使用默认的 `~/Library/Application Support/Code/User/settings.json`。在 Terminal 中运行相同的命令即可，路径含空格时加引号。将两个程序放在同一可写目录，保留原有文件名和执行权限，避免使用指向 agent-mail 的符号链接代替启动器。设备凭据由本用户的密钥文件保护，默认存放于 `~/.config/agent-mail/storage.key`，自定义 XDG_CONFIG_HOME 时请确保终端与图形界面宿主使用同一路径。
 
 ## 1. 预览后启用
 

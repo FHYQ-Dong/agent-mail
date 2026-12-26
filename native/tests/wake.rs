@@ -14,6 +14,64 @@ fn fixture(root: &Path) -> Command {
         .arg(root.join("data"));
     cmd
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_defaults_preserve_launcher_and_private_device_identity() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let mut cmd = fixture(&root);
+    cmd.env("HOME", &root)
+        .env_remove("CODEX_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .args([
+            "setup",
+            "codex",
+            "--wake",
+            "--binary",
+            "/bin/echo",
+            "--apply",
+        ]);
+    let output = cmd.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let settings = root.join("Library/Application Support/Code/User/settings.json");
+    let doc: Value = serde_json::from_slice(&fs::read(settings).unwrap()).unwrap();
+    let alias = root.join("agent-mail-codex");
+    assert_eq!(doc["chatgpt.cliExecutable"], json!(alias));
+    assert!(root.join(".codex/agent-mail-launcher.json").is_file());
+    let echoed = Command::new(alias)
+        .env_clear()
+        .env("HOME", &root)
+        .arg("probe")
+        .output()
+        .unwrap();
+    assert!(echoed.status.success());
+    assert_eq!(String::from_utf8_lossy(&echoed.stdout).trim(), "probe");
+
+    let mut device = Command::new(root.join("agent-mail"));
+    device
+        .env("HOME", &root)
+        .env_remove("XDG_CONFIG_HOME")
+        .arg("--data-dir")
+        .arg(root.join("data"))
+        .args(["device", "init"]);
+    let first = device.output().unwrap();
+    let second = device.output().unwrap();
+    assert!(first.status.success() && second.status.success());
+    assert!(!first.stdout.is_empty());
+    assert_eq!(first.stdout, second.stdout);
+    let dir = root.join(".config/agent-mail");
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(&dir.join("storage.key")), 0o600);
+}
+
 #[test]
 fn setup_upgrades_proxy_names_without_copying_values() {
     let root = tempfile::tempdir().unwrap();

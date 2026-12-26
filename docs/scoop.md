@@ -25,9 +25,9 @@ agent-mail tui --lang zh-CN
 
 Windows 发布构建优先使用 MSVC，静态链接 C 运行库。切换同一版本的 GNU 和 MSVC 包时，先退出使用 Agent Mail 的程序，确认持久化的 data 目录已备份。已安装旧包的用户执行 `scoop uninstall agent-mail` 保留持久化数据，切勿附加 `--purge`。再运行新包的 `./dist/scoop/install-scoop.ps1`。此脚本跳过下载缓存和 Scoop 自更新，保留 SHA256 校验。首次安装直接运行上方安装命令即可。
 
-## Linux x86_64
+## Linux x86_64 与 ARM64
 
-在两个下载文件所在目录校验后解压到自己的可写目录。包在 Debian 12 构建，依赖 glibc、OpenSSL 3 等系统库。自行构建需 Rust、C 编译工具、pkg-config 和 OpenSSL 开发包，在仓库根目录执行 sh scripts/package-linux.sh。
+在两个下载文件所在目录校验后解压到自己的可写目录。ARM64 请把下方的 x86_64 换成 arm64。Actions 使用 Ubuntu 24.04 原生构建，依赖 glibc、OpenSSL 3 等系统库。自行构建需 Rust、C 编译工具、pkg-config 和 OpenSSL 开发包，在仓库根目录执行 sh scripts/package-linux.sh。
 
 ~~~sh
 sha256sum -c agent-mail-0.3.0-linux-x86_64.tar.gz.sha256
@@ -36,6 +36,20 @@ tar -xzf agent-mail-0.3.0-linux-x86_64.tar.gz -C "$HOME/.local/opt/agent-mail"
 export PATH="$HOME/.local/opt/agent-mail:$PATH"
 agent-mail status
 agent-mail tui --lang en
+~~~
+
+## macOS Apple Silicon 与 Intel
+
+从同一版 Release 下载对应的 .tar.gz 与 .tar.gz.sha256。以下命令在原生终端中按 uname -m 选择 arm64 或 x86_64。用 Rosetta 启动的终端可能报告 x86_64。包内两个程序使用临时签名，未使用 Apple Developer ID 或公证。若本机安全策略不允许，核对源码后也可在装有 Rust 与 Xcode 命令行工具的 Mac 上运行 sh scripts/package-macos.sh 自行构建。
+
+~~~sh
+file="agent-mail-0.3.0-macos-$(uname -m).tar.gz"
+shasum -a 256 -c "$file.sha256" &&
+  mkdir -p "$HOME/.local/opt/agent-mail" &&
+  tar -xzf "$file" -C "$HOME/.local/opt/agent-mail"
+export PATH="$HOME/.local/opt/agent-mail:$PATH"
+agent-mail --version
+agent-mail tui
 ~~~
 
 默认使用程序旁的 data/agent-mail.sqlite3。Scoop 持久化 data，更新时保留该目录。要自定义位置，在每个命令的子命令前指定相同的 --data-dir 绝对路径。Windows 用当前用户 DPAPI 保护设备密钥与凭据。Linux 主密钥位于 XDG_CONFIG_HOME 下的 agent-mail/storage.key，默认 ~/.config/agent-mail/storage.key，权限 0600。备份时保护好密钥和数据目录，本地数据库含明文。两台设备应分别初始化。

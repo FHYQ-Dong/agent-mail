@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, ubuntu-24.04, ubuntu-24.04-arm]
+        os: [windows-2022, ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +35,11 @@ jobs:
         run: |
           cargo test --manifest-path native/Cargo.toml --locked --release
           sh scripts/package-linux.sh
+      - name: Build and smoke-test macOS
+        if: runner.os == 'macOS'
+        run: |
+          cargo test --manifest-path native/Cargo.toml --locked --release
+          sh scripts/package-macos.sh
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.os }}
@@ -56,5 +61,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          sha256sum scoop/*.zip linux/*.tar.gz | sed -E 's#  (scoop|linux)/#  #' > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes scoop/* linux/* SHA256SUMS
+          sha256sum scoop/*.zip linux/*.tar.gz macos/*.tar.gz | sed -E 's#  (scoop|linux|macos)/#  #' > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 5
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes scoop/* linux/* macos/* SHA256SUMS
