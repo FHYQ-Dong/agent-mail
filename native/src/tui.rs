@@ -1,4 +1,5 @@
 //! Interactive views use a read-only connection. Writes use explicit, confirmed actions.
+mod device;
 mod i18n;
 mod model;
 mod register;
@@ -44,6 +45,8 @@ impl Page {
 }
 enum Prompt {
     Search,
+    DeviceName(crate::device::profile::Enrollment),
+    SaveName(crate::device::profile::Enrollment, String),
     Url,
     BrowserUrl,
     Tenant(String),
@@ -120,6 +123,7 @@ struct App {
     lang: Messages,
     page: Page,
     setup: status::Status,
+    devices: device::DevicePage,
     registration: Option<register::Registration>,
     prompt: Option<Prompt>,
     input: String,
@@ -137,6 +141,7 @@ impl App {
             lang,
             page: Page::Sessions,
             setup: status::Status::default(),
+            devices: device::DevicePage::default(),
             registration: None,
             prompt: None,
             input: String::new(),
@@ -195,6 +200,9 @@ impl App {
         });
     }
     fn finish(&mut self) -> Result<()> {
+        if self.devices.poll() {
+            self.report = self.t("device-saved");
+        }
         if let Some(approval) = &self.approval
             && let Ok((device, check, link)) = approval.prompt.try_recv()
         {
@@ -236,6 +244,9 @@ impl App {
                 },
             };
             self.refresh()?;
+            if self.page == Page::Devices {
+                self.devices.refresh(&self.db);
+            }
         }
         Ok(())
     }
@@ -252,6 +263,7 @@ impl App {
             self.prompt,
             Some(
                 Prompt::Search
+                    | Prompt::DeviceName(_)
                     | Prompt::Url
                     | Prompt::BrowserUrl
                     | Prompt::Tenant(_)
@@ -270,6 +282,14 @@ impl App {
         if key == KeyCode::Esc {
             self.prompt = None;
             self.input.clear();
+            return Ok(());
+        }
+        if matches!(self.prompt, Some(Prompt::SaveName(..))) {
+            if matches!(key, KeyCode::Char('y' | 'Y'))
+                && let Some(Prompt::SaveName(owner, name)) = self.prompt.take()
+            {
+                self.devices.start(&self.db, owner, Some(name));
+            }
             return Ok(());
         }
         if matches!(self.prompt, Some(Prompt::Wake(..))) {
@@ -299,10 +319,19 @@ impl App {
             }
             KeyCode::Enter
                 if !self.input.trim().is_empty()
-                    || matches!(self.prompt, Some(Prompt::Search | Prompt::BrowserUrl)) =>
+                    || matches!(
+                        self.prompt,
+                        Some(Prompt::Search | Prompt::BrowserUrl | Prompt::DeviceName(_))
+                    ) =>
             {
+                if matches!(self.prompt, Some(Prompt::DeviceName(_)))
+                    && !crate::device::profile::valid_name(&self.input)
+                {
+                    return Ok(());
+                }
                 let value = std::mem::take(&mut self.input).trim().to_owned();
                 match self.prompt.take() {
+                    Some(Prompt::DeviceName(owner)) => self.enter(Prompt::SaveName(owner, value)),
                     Some(Prompt::Search) => {
                         self.model.query = value;
                         self.model.refresh()?
@@ -329,6 +358,9 @@ impl App {
     }
     fn switch(&mut self, page: Page) {
         self.page = page;
+        if page == Page::Devices {
+            self.devices.refresh(&self.db);
+        }
         if page == Page::Setup {
             self.setup = status::Status::inspect(&self.db);
         }
@@ -346,6 +378,9 @@ impl App {
             if key.code == Esc || interrupt {
                 approval.cancel.store(true, Ordering::Relaxed);
             }
+            return Ok(false);
+        }
+        if self.devices.saving {
             return Ok(false);
         }
         if interrupt {
@@ -372,6 +407,13 @@ impl App {
             return Ok(false);
         }
         if self.prompt.is_some() {
+            if matches!(self.prompt, Some(Prompt::DeviceName(_)))
+                && key.code == Char('u')
+                && key.modifiers.contains(KeyModifiers::CONTROL)
+            {
+                self.input.clear();
+                return Ok(false);
+            }
             self.edit(key.code)?;
             return Ok(false);
         }
@@ -387,7 +429,9 @@ impl App {
                 self.registration = Some(register::Registration::new());
             }
             Char('r') | F(5) => {
-                if current == Page::Setup {
+                if current == Page::Devices {
+                    self.switch(current);
+                } else if current == Page::Setup {
                     self.preview = None;
                     self.report.clear();
                     self.report_scroll = 0;
@@ -452,6 +496,16 @@ impl App {
                     }
                 }
                 (Page::Devices, Char('i')) => self.start(Operation::Init),
+                (Page::Devices, Char('n')) => {
+                    self.report_scroll = 0;
+                    if let Some((owner, name)) = self.devices.edit() {
+                        self.report.clear();
+                        self.enter(Prompt::DeviceName(owner));
+                        self.input = name;
+                    } else {
+                        self.report = self.t("device-edit-unavailable");
+                    }
+                }
                 (Page::Devices, Char('b')) => self.enter(Prompt::BrowserUrl),
                 (Page::Devices, Char('p')) => self.enter(Prompt::Url),
                 (Page::Devices, Char('s')) => self.start(Operation::Sync),

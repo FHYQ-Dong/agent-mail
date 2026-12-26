@@ -1,5 +1,16 @@
 # Agent Mail 通信验证记录
 
+## 0.3.2 · 设备名称与多客户端登记
+
+Windows MSVC 发布构建通过 37 项 Rust 测试，Python 75 项，Bun 22 项。使用临时数据目录在真实终端登记 Claude Code、DeepSeek Harness 和自定义 MCP 会话，再用三个固定绑定的 MCP 进程分别调用 register_session，返回的邮箱 UUID 与登记结果一致。未调用外部模型。Codex 搜索、多字节 ID、窄终端翻页、取消改名及中英文提示由 Rust 测试覆盖。
+
+在临时 Wrangler 中验证了旧设备凭据复用、设备与网页双向更名、重复名称、清空、暂停和恢复、租户隔离及撤销。网页使用模拟接口验证桌面与窄屏布局。运行以下命令时，$wr 指向本机 Wrangler 的 bin/wrangler.js。探针只使用本地测试租户。
+
+~~~powershell
+uv run --locked python -m worker.device_name_probe --wrangler $wr
+uv run --locked python -m worker.username_probe --wrangler $wr --exe native/target/release/agent-mail.exe
+~~~
+
 ## 0.3.1 · 本地验证
 
 Windows MSVC 发布模式通过 29 项 Rust 测试，Python 75 项，Bun 20 项。临时 Wrangler 和隔离 Edge 验证用户名注册、重名拒绝、跨页登录、关闭浏览器再打开、主动退出和移动宽度。配对页面仍需核对校验码并确认。中文用户名通过手动配对、浏览器配对、Rust 与 Python 加密收发及设备撤销测试。

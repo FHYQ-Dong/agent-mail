@@ -269,6 +269,9 @@ fn main() -> Result<()> {
         } => mail::log(&db, &mailbox, follow, limit),
         Action::Sync { pause: true, .. } => device::pause(&db, true),
         Action::Sync { resume: true, .. } => device::pause(&db, false),
+        Action::Device {
+            command: command @ (device::Action::Status | device::Action::Rename { .. }),
+        } => device::run(&db, command),
         Action::Status => {
             println!("Auto sync configured: {}", device::configured(&db));
             println!("Database {}\nExists {}", db.display(), db.is_file());
@@ -285,22 +288,7 @@ fn main() -> Result<()> {
                     role,
                 } => {
                     let binding = if let (Some(h), Some(s)) = (harness, session) {
-                        ensure!(
-                            h.len() <= 48
-                                && h.starts_with(|c: char| c.is_ascii_lowercase())
-                                && h.bytes().all(|c| c.is_ascii_lowercase()
-                                    || c.is_ascii_digit()
-                                    || b"_-".contains(&c))
-                                && !s.trim().is_empty()
-                                && s.len() <= 512
-                                && !s.chars().any(char::is_control),
-                            "Invalid session"
-                        );
-                        Some(if h == "codex" {
-                            uuid::Uuid::parse_str(&s)?.to_string()
-                        } else {
-                            format!("{h}:{s}")
-                        })
+                        Some(mail::fixed_thread(&h, &s)?)
                     } else {
                         None
                     };

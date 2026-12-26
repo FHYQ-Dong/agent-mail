@@ -73,6 +73,7 @@ function showSession(account){
  el('auth').hidden=!!account
  el('account').hidden=!account
  el('manageDevices').hidden=!account
+ resetDevices(account)
  el('approve').disabled=!account||approved
  el('admin').hidden=!!account
  el('admin').open=false

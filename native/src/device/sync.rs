@@ -498,10 +498,9 @@ fn drive(
     action: Action,
     stop: Option<&AtomicBool>,
 ) -> Result<()> {
-    let salt = format!("Agent Mail sync v1\0{}", normal(path)?.to_lowercase());
     let config_path = side(path, ".sync.device");
     let blob = fs::read(&config_path).context("Run device pair first")?;
-    let cfg: Value = serde_json::from_slice(&protect(&blob, salt.as_bytes(), false)?)?;
+    let cfg = config_payload(path, &blob)?;
     let tenant = text(&cfg, "tenant")?;
     let mut downloaded = None;
     match &action {

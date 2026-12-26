@@ -110,7 +110,7 @@ def run(root, wrangler):
         post("redeem", denied, cookie=first, digest=digest(device_token), **target)
         redeemed = post("redeem", 201, auth=code, digest=digest(device_token), **target)
         assert redeemed.json()["tenant"] == user
-        assert post("members", cookie=first, tenant=tenant).json()["devices"] == [{"device": device}]
+        assert post("members", cookie=first, tenant=tenant).json()["devices"] == [{"device": device, "name": ""}]
         api.cookies.clear()
         assert api.get("/v1/me", headers={"Cookie": "=".join(first), "Origin": url}).status_code == 401
         post("revoke", cookie=first, **target)

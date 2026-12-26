@@ -233,32 +233,26 @@ pub(super) fn render(f: &mut Frame, a: &App) {
             }
         }
         Page::Devices => {
-            let state = |suffix: &str| {
-                if a.db.with_extension(suffix).is_file() {
-                    t("present")
-                } else {
-                    t("absent")
-                }
-            };
-            let mut info = format!(
-                "{}\n{}\n{}   {}     {}   {}\n{}   {}\n{}\n\n{}\n{}",
-                t("database"),
-                a.db.display(),
-                t("key"),
-                state("sqlite3.device"),
-                t("sync"),
-                state("sqlite3.sync.device"),
-                t("peers"),
-                a.model.peer_count,
-                t("no-service"),
-                t("init-hint"),
-                t("enroll-hint")
-            );
+            let mut info = Text::default();
             if !a.report.is_empty() {
-                info = format!("{}\n\n{}", a.report, info)
+                info.extend(Text::from(a.report.clone()).lines);
             }
-            show(f, body, t("devices"), info, a.report_scroll);
-            "device-help"
+            info.extend(a.devices.lines(&a.lang, a.model.peer_count).lines);
+            info.push_line("");
+            info.push_line(t("database").gray());
+            info.push_line(a.db.display().to_string().gray());
+            f.render_widget(
+                Paragraph::new(info)
+                    .block(panel(t("devices")))
+                    .wrap(Wrap { trim: false })
+                    .scroll((a.report_scroll, 0)),
+                body,
+            );
+            if a.devices.edit().is_some() {
+                "device-paired-help"
+            } else {
+                "device-help"
+            }
         }
         Page::Setup => {
             show_setup(f, body, a);
@@ -277,6 +271,24 @@ pub(super) fn render(f: &mut Frame, a: &App) {
         let rect = body.inner(Margin::new(2, body.height.saturating_sub(9) / 2));
         let (title, body, action) = match mode {
             Prompt::Search => (t("filter"), a.input.clone(), "input"),
+            Prompt::DeviceName(_) => (
+                t(if crate::device::profile::valid_name(&a.input) {
+                    "device-name"
+                } else {
+                    "device-bad-name"
+                }),
+                format!("{}\n{}▏", t("device-name-hint"), a.input),
+                "reg-edit",
+            ),
+            Prompt::SaveName(owner, name) => (
+                t(if name.is_empty() {
+                    "device-clear"
+                } else {
+                    "device-rename"
+                }),
+                format!("{}\n{}\n{}", owner.tenant, owner.id, name),
+                "confirm",
+            ),
             Prompt::Url => (t("pair-url"), a.input.clone(), "input"),
             Prompt::BrowserUrl => (
                 t("pair-url"),
@@ -415,7 +427,7 @@ mod tests {
         press(&mut app, '1');
         press(&mut app, 'l');
         press(&mut app, '3');
-        assert!(screen(&app).contains("设备密钥"));
+        assert!(screen(&app).contains("本机尚未配对"));
         app.enter(Prompt::Token("https://example.org".into(), "tenant".into()));
         app.put("abc_test_secret");
         let view = screen(&app);

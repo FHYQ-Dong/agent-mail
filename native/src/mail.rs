@@ -128,6 +128,29 @@ fn mailbox_id(db: &Connection, thread: &str) -> Result<String> {
     .ok_or_else(|| anyhow::anyhow!("Call register_session first"))
 }
 
+pub(crate) fn valid_harness(h: &str) -> bool {
+    h.len() <= 48
+        && h.starts_with(|c: char| c.is_ascii_lowercase())
+        && h.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c))
+}
+
+/// The fixed MCP command and TUI must address exactly the same thread.
+pub(crate) fn fixed_thread(h: &str, s: &str) -> Result<String> {
+    ensure!(
+        valid_harness(h)
+            && !s.trim().is_empty()
+            && s.len() <= 512
+            && !s.chars().any(char::is_control),
+        "Invalid session"
+    );
+    Ok(if h == "codex" {
+        Uuid::parse_str(s)?.to_string()
+    } else {
+        format!("{h}:{s}")
+    })
+}
+
 // An explicit register_session may update metadata. A host view or TUI selection
 // must not overwrite it, even when both writers discover a new thread at once.
 pub(crate) fn ensure_mailbox(db: &Connection, thread: &str, title: &str) -> Result<String> {

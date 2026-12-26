@@ -48,6 +48,17 @@ function profileFields(body){
   return {username:name,displayName:label}
 }
 
+// Names are optional display metadata. Never use them for routing or identity.
+function saveDeviceName(sql,tenant,device,input){
+  const invalid={status:400,data:{error:'invalid device name'}}
+  if(typeof input!=='string'||/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(input))return invalid
+  const name=input.trim()
+  if([...name].length>64)return invalid
+  if(name)sql('INSERT OR REPLACE INTO device_names VALUES(?,?,?)',tenant,device,name)
+  else sql('DELETE FROM device_names WHERE tenant=? AND device=?',tenant,device)
+  return {status:200,data:{tenant,device,name}}
+}
+
 // One serialized authority for a small private deployment. Message queues live separately.
 export class MailAccounts extends DurableObject {
   constructor(ctx,env){
@@ -59,6 +70,7 @@ export class MailAccounts extends DurableObject {
     this.sql('CREATE TABLE IF NOT EXISTS tenant_passwords (tenant TEXT PRIMARY KEY, salt TEXT NOT NULL, failed INTEGER DEFAULT 0, until_ms INTEGER DEFAULT 0)')
     this.sql('CREATE TABLE IF NOT EXISTS codes (tenant TEXT, device TEXT, digest TEXT UNIQUE, expires INTEGER, PRIMARY KEY(tenant,device))')
     this.sql('CREATE TABLE IF NOT EXISTS devices (tenant TEXT, device TEXT, digest TEXT UNIQUE, PRIMARY KEY(tenant,device))')
+    this.sql('CREATE TABLE IF NOT EXISTS device_names (tenant TEXT, device TEXT, name TEXT NOT NULL, PRIMARY KEY(tenant,device))')
     this.sql('CREATE TABLE IF NOT EXISTS cards (tenant TEXT, device TEXT, card TEXT, PRIMARY KEY(tenant,device))')
     this.sql('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, enabled INTEGER)')
   }
@@ -66,6 +78,13 @@ export class MailAccounts extends DurableObject {
     const [row]=this.sql('SELECT tenant,device FROM devices WHERE digest=?',digest)
     if(!row)return null
     return {...row,devices:this.sql('SELECT device FROM devices WHERE tenant=?',row.tenant).map(x=>x.device)}
+  }
+  deviceProfile(digest,update){
+    const [row]=this.sql("SELECT tenant,device,COALESCE(name,'') AS name FROM devices LEFT JOIN device_names USING(tenant,device) WHERE digest=?",digest)
+    if(!row)return {status:401,data:{error:'unauthorized'}}
+    // No await between checking the credential and writing its own label.
+    if(update)return saveDeviceName(this.sql,row.tenant,row.device,update.name)
+    return {status:200,data:row}
   }
   card(tenant,digest,device,card){
     const who=this.authenticate(digest)
@@ -152,7 +171,7 @@ export class MailAccounts extends DurableObject {
         const [row]=sql('SELECT salt FROM tenant_passwords WHERE tenant=?',tenant)
         return row?ok(row):deny
       }
-      const ownerAction=['members','profile','issue','approve','revoke'].includes(action)
+      const ownerAction=['members','profile','issue','approve','revoke','rename-device'].includes(action)
       const viaCookie=ownerAction&&!credential&&browser.useCookie
       if(viaCookie&&(!active||active!==tenant))return signedOut
       if(!credential&&!viaCookie)return deny
@@ -173,7 +192,7 @@ export class MailAccounts extends DurableObject {
       }
       if(ownerAction){
         if(action==='members'){
-          const members={devices:sql('SELECT device FROM devices WHERE tenant=?',tenant),
+          const members={devices:sql("SELECT device,COALESCE(name,'') AS name FROM devices LEFT JOIN device_names USING(tenant,device) WHERE tenant=?",tenant),
             pending:sql('SELECT device,expires FROM codes WHERE tenant=?',tenant)}
           if(body.profile!==true)return ok(members)
           return ok({...members,...profileFor(tenant)})
@@ -186,7 +205,12 @@ export class MailAccounts extends DurableObject {
         }
       }
       if(typeof device!=='string'||!id.test(device))return deny
+      if(action==='rename-device'){
+        if(!sql('SELECT 1 FROM devices WHERE tenant=? AND device=?',tenant,device).length)return deny
+        return saveDeviceName(sql,tenant,device,body.name)
+      }
       if(action==='revoke'){
+        sql('DELETE FROM device_names WHERE tenant=? AND device=?',tenant,device)
         sql('DELETE FROM cards WHERE tenant=? AND device=?',tenant,device)
         sql('DELETE FROM codes WHERE tenant=? AND device=?',tenant,device)
         sql('DELETE FROM devices WHERE tenant=? AND device=?',tenant,device)
@@ -255,6 +279,17 @@ export default {
       }
       if(!bearer||!/^amw_[\w-]{43}$/.test(bearer))return reply(401,{error:'unauthorized'})
       const digest=await hash(bearer)
+      if(url.pathname==='/v1/me'){
+        let update=null
+        if(req.method==='PUT'){
+          if(req.headers.get('Content-Type')?.split(';')[0]!=='application/json')return reply(400,{error:'expected JSON'})
+          if(!req.headers.has('Content-Length')||Number(req.headers.get('Content-Length'))>2048)return reply(413,{error:'body size'})
+          update=await req.json().catch(()=>null)
+          if(!update||typeof update!=='object'||Object.keys(update).join()!=='name')return reply(400,{error:'expected device name'})
+        }else if(req.method!=='GET')return reply(405,deny.data)
+        const result=await accounts.deviceProfile(digest,update)
+        return reply(result.status,result.data)
+      }
       const who=await accounts.authenticate(digest)
       if(!who)return reply(401,{error:'unauthorized'})
       const {tenant}=who

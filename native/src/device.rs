@@ -1,4 +1,5 @@
 mod browser;
+pub(crate) mod profile;
 pub(crate) mod sync;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -47,7 +48,11 @@ pub enum Action {
     },
     /// Disable a device and its automatic routes
     RevokeDevice { device: String },
-    /// Assign a local display label
+    /// Check this device's enrollment without syncing mail
+    Status,
+    /// Set this device's display name on the relay (empty string clears it)
+    Rename { name: String },
+    /// Assign a private local label to a trusted peer device
     Name { device: String, label: String },
     /// Show paired devices and their sharing policies
     List,
@@ -238,6 +243,15 @@ pub fn run(db: &Path, action: Action) -> Result<()> {
     run_with_ui(db, action, None)
 }
 
+fn config_payload(path: &Path, blob: &[u8]) -> Result<Value> {
+    let salt = format!("Agent Mail sync v1\0{}", normal(path)?.to_lowercase());
+    Ok(serde_json::from_slice(&protect(
+        blob,
+        salt.as_bytes(),
+        false,
+    )?)?)
+}
+
 fn valid_tenant_id(s: &str) -> bool {
     // Restrict the alphabet locally; the Worker owns Unicode normalization and
     // authoritative Script=Han validation for each version of Unicode.
@@ -280,19 +294,7 @@ fn tenant_id_counts_characters_and_requires_an_alphanumeric_start() {
     }
 }
 
-pub(crate) fn run_with_ui(db: &Path, action: Action, ui: Option<PairUi<'_>>) -> Result<()> {
-    let key = side(db, ".device");
-    let config = side(db, ".sync.device");
-    if !key.try_exists()? {
-        ensure!(
-            !config.try_exists()?
-                && !side(db, ".paused.device").try_exists()?
-                && !rusqlite::Connection::open(db)?.table_exists(None, "sync_owner")?,
-            "Restore the original device key"
-        );
-        save(&key, &protect(&random::<64>()?, DOMAIN, true)?)?;
-    }
-    let raw = protect(&fs::read(&key)?, DOMAIN, false)?;
+fn identity(raw: &[u8]) -> Result<String> {
     ensure!(raw.len() == 64, "Invalid key");
     let x = x25519_dalek::x25519(raw[..32].try_into()?, x25519_dalek::X25519_BASEPOINT_BYTES);
     let ed = ed25519_dalek::SigningKey::from_bytes(raw[32..].try_into()?).verifying_key();
@@ -305,6 +307,28 @@ pub(crate) fn run_with_ui(db: &Path, action: Action, ui: Option<PairUi<'_>>) -> 
             .finalize()
     )[..32]
         .to_owned();
+    Ok(device)
+}
+
+pub(crate) fn run_with_ui(db: &Path, action: Action, ui: Option<PairUi<'_>>) -> Result<()> {
+    match action {
+        Action::Status => return profile::print(db, None),
+        Action::Rename { name } => return profile::print(db, Some(&name)),
+        _ => (),
+    }
+    let key = side(db, ".device");
+    let config = side(db, ".sync.device");
+    if !key.try_exists()? {
+        ensure!(
+            !config.try_exists()?
+                && !side(db, ".paused.device").try_exists()?
+                && !rusqlite::Connection::open(db)?.table_exists(None, "sync_owner")?,
+            "Restore the original device key"
+        );
+        save(&key, &protect(&random::<64>()?, DOMAIN, true)?)?;
+    }
+    let raw = protect(&fs::read(&key)?, DOMAIN, false)?;
+    let device = identity(&raw)?;
     if ui.is_none() {
         println!("Device {device}");
     }

@@ -45,7 +45,10 @@ def local(users, wrangler, folder, *, portal_operator=None):
            if not k.startswith(("CLOUDFLARE_", "CF_", "AGENT_MAIL_", "WRANGLER_"))
            and not k.lower().endswith("_proxy")}
     env.update(CI="1", WRANGLER_SEND_METRICS="false", WRANGLER_LOG_PATH=str(folder / "diagnostic.log"))
-    with (folder / "process.log").open("wb") as log:
+    # On Windows a workerd descendant can keep an inherited file handle open
+    # after taskkill returns. Wrangler already writes diagnostic.log above.
+    output = Path(os.devnull) if os.name == "nt" else folder / "process.log"
+    with output.open("wb") as log:
         proc = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL,
                                 stdout=log, stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
         try:

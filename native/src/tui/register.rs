@@ -1,6 +1,7 @@
-//! Register a Codex mailbox from local session metadata. Never open rollouts.
+//! Register local mailboxes using the same keys as the host adapters.
+//! Only Codex has a local search index. Never open conversation rollouts.
 use super::{Messages, clean};
-use crate::wake;
+use crate::{mail, wake};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
     prelude::*,
@@ -15,7 +16,14 @@ use std::{
 };
 
 fn save(path: &Path, id: &str, title: &str) -> anyhow::Result<String> {
-    anyhow::ensure!(wake::valid_uuid(id), "Invalid Codex thread ID");
+    if let Some((harness, session)) = id.split_once(':') {
+        anyhow::ensure!(
+            mail::fixed_thread(harness, session)? == id,
+            "Invalid binding"
+        );
+    } else {
+        anyhow::ensure!(wake::valid_uuid(id), "Invalid Codex thread ID");
+    }
     let db =
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     db.busy_timeout(Duration::from_millis(500))?;
@@ -63,9 +71,33 @@ pub(super) enum Outcome {
 }
 
 enum Step {
+    Host,
     Choose,
+    Harness,
+    Session,
     Name,
     Confirm,
+}
+
+const HOSTS: [&str; 4] = ["Codex", "Claude Code", "DeepSeek Harness", "MCP"];
+
+// Wrap at cell boundaries so the scroll limit matches what we render,
+// including IDs with spaces and double-width titles in narrow terminals.
+fn preview_lines(value: &str, width: u16, color: Color) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    for g in Line::from(value).styled_graphemes(Style::default()) {
+        let len = Span::raw(g.symbol).width();
+        if used + len > usize::from(width) {
+            lines.push(Line::from(std::mem::take(&mut line)).fg(color));
+            used = 0;
+        }
+        line.push_str(g.symbol);
+        used += len;
+    }
+    lines.push(Line::from(line).fg(color));
+    lines
 }
 
 pub(super) struct Registration {
@@ -73,17 +105,18 @@ pub(super) struct Registration {
     step: Step,
     focus: usize,
     input: String,
+    harness: String,
     thread: String,
-    error: String,
+    error: Option<&'static str>,
+    scroll: u16,
 }
 
 impl Registration {
     pub(super) fn new() -> Self {
-        Self::from_sessions(
-            wake::home()
-                .map(|p| index(&p.join("session_index.jsonl")))
-                .unwrap_or_default(),
-        )
+        Self {
+            step: Step::Host,
+            ..Self::from_sessions(Vec::new())
+        }
     }
 
     fn from_sessions(sessions: Vec<Session>) -> Self {
@@ -92,9 +125,34 @@ impl Registration {
             step: Step::Choose,
             focus: 0,
             input: String::new(),
+            harness: "codex".into(),
             thread: String::new(),
-            error: String::new(),
+            error: None,
+            scroll: 0,
         }
+    }
+
+    fn choose_host(&mut self, choice: usize) {
+        if choice == 0 {
+            *self = Self::from_sessions(
+                wake::home()
+                    .map(|p| index(&p.join("session_index.jsonl")))
+                    .unwrap_or_default(),
+            );
+            return;
+        }
+        self.focus = 0;
+        self.harness = match choice {
+            1 => "claude-code",
+            2 => "deepseek",
+            _ => "",
+        }
+        .into();
+        self.step = if self.harness.is_empty() {
+            Step::Harness
+        } else {
+            Step::Session
+        };
     }
 
     fn matches(&self) -> Vec<&Session> {
@@ -107,18 +165,32 @@ impl Registration {
     }
 
     pub(super) fn paste(&mut self, text: &str) {
-        if matches!(self.step, Step::Confirm) {
+        if matches!(self.step, Step::Host | Step::Confirm) {
             return;
         }
         self.focus = 0;
+        self.error = None;
+        if matches!(self.step, Step::Harness | Step::Session) {
+            // Never silently strip or truncate a binding into a different session.
+            if text.chars().any(char::is_control)
+                || clean(text) != text
+                || self.input.len() + text.len() > 512
+            {
+                self.input.clear();
+                self.error = Some("reg-invalid-id");
+            } else {
+                self.input.push_str(text);
+            }
+            return;
+        }
         let room = 128usize.saturating_sub(self.input.chars().count());
         self.input
             .extend(clean(text).replace('\n', " ").chars().take(room));
     }
 
-    pub(super) fn key(&mut self, key: KeyEvent, db: &Path, lang: &Messages) -> Outcome {
+    pub(super) fn key(&mut self, key: KeyEvent, db: &Path, _lang: &Messages) -> Outcome {
         use KeyCode::*;
-        self.error.clear();
+        self.error = None;
         if key.code == Esc {
             return Outcome::Cancel;
         }
@@ -126,6 +198,30 @@ impl Registration {
             return Outcome::Editing;
         }
         match (&self.step, key.code) {
+            (Step::Host, Up) => self.focus = self.focus.saturating_sub(1),
+            (Step::Host, Down) => self.focus = (self.focus + 1).min(HOSTS.len() - 1),
+            (Step::Host, Enter) => self.choose_host(self.focus),
+            (Step::Host, Char(c @ '1'..='4')) => self.choose_host(c as usize - '1' as usize),
+            (Step::Host, _) => (),
+            (Step::Harness, Enter) => {
+                if !mail::valid_harness(&self.input)
+                    || matches!(self.input.as_str(), "codex" | "claude-code" | "deepseek")
+                {
+                    self.error = Some("reg-invalid-host");
+                } else {
+                    self.harness = std::mem::take(&mut self.input);
+                    self.step = Step::Session;
+                }
+            }
+            (Step::Session, Enter) => {
+                if let Ok(key) = mail::fixed_thread(&self.harness, &self.input) {
+                    self.thread = key;
+                    self.input.clear();
+                    self.step = Step::Name;
+                } else {
+                    self.error = Some("reg-invalid-id");
+                }
+            }
             (Step::Choose, Up) => self.focus = self.focus.saturating_sub(1),
             (Step::Choose, Down) => {
                 self.focus = (self.focus + 1).min(self.matches().len().saturating_sub(1))
@@ -146,12 +242,19 @@ impl Registration {
             }
             (Step::Name, Enter) if !self.input.trim().is_empty() => {
                 self.input = self.input.trim().to_string();
+                self.scroll = 0;
                 self.step = Step::Confirm;
             }
-            (Step::Confirm, Backspace) => self.step = Step::Name,
+            (Step::Name, Enter) => self.error = Some("reg-missing-name"),
+            (Step::Confirm, PageUp) => self.scroll = self.scroll.saturating_sub(2),
+            (Step::Confirm, PageDown) => self.scroll = self.scroll.saturating_add(2),
+            (Step::Confirm, Backspace) => {
+                self.scroll = 0;
+                self.step = Step::Name;
+            }
             (Step::Confirm, Enter) => match save(db, &self.thread, &self.input) {
                 Ok(id) => return Outcome::Selected(id),
-                Err(_) => self.error = lang.t("reg-error"),
+                Err(_) => self.error = Some("reg-error"),
             },
             (Step::Confirm, _) => (),
             (_, Backspace) => {
@@ -185,7 +288,58 @@ impl Registration {
         ])
         .areas(area);
         let mut help = "reg-choose";
-        if matches!(self.step, Step::Choose) {
+        if matches!(self.step, Step::Host) {
+            f.render_widget(Line::from(lang.t("reg-host")).cyan(), head);
+            let [options, details] =
+                Layout::vertical([Constraint::Length(5), Constraint::Fill(1)]).areas(body);
+            let list = List::new(
+                HOSTS
+                    .iter()
+                    .enumerate()
+                    .map(|(n, host)| ListItem::new(format!(" {}   {host}", n + 1))),
+            )
+            .highlight_style(Style::new().black().on_cyan());
+            let mut state = ListState::default().with_selected(Some(self.focus));
+            f.render_stateful_widget(list, options, &mut state);
+            let key = ["reg-search", "reg-claude", "reg-deepseek", "reg-mcp"][self.focus];
+            f.render_widget(
+                Paragraph::new(lang.t(key)).wrap(Wrap { trim: false }),
+                details,
+            );
+        } else if matches!(self.step, Step::Harness | Step::Session) {
+            let (field, hint) = match self.harness.as_str() {
+                "" => ("reg-harness", "reg-mcp"),
+                "claude-code" => ("reg-id", "reg-claude"),
+                "deepseek" => ("reg-id", "reg-deepseek"),
+                _ => ("reg-id", "reg-fixed"),
+            };
+            f.render_widget(
+                Line::from(format!("{}  {}", lang.t(field), self.harness)).cyan(),
+                head,
+            );
+            let [query, info, warning] = Layout::vertical([
+                Constraint::Length(1),
+                Constraint::Fill(1),
+                Constraint::Length(3),
+            ])
+            .areas(body);
+            let line = Line::from(format!("> {}▏", self.input)).yellow();
+            let offset = line.width().saturating_sub(query.width as usize) as u16;
+            f.render_widget(Paragraph::new(line).scroll((0, offset)), query);
+            f.render_widget(
+                Paragraph::new(lang.t(hint)).wrap(Wrap { trim: false }),
+                info,
+            );
+            if let Some(error) = self.error {
+                f.render_widget(
+                    Paragraph::new(lang.t(error))
+                        .red()
+                        .wrap(Wrap { trim: false }),
+                    warning,
+                );
+            }
+            help = "reg-next";
+        } else if matches!(self.step, Step::Choose) {
             f.render_widget(Line::from(lang.t("reg-search")).cyan(), head);
             let [query, items, info] = Layout::vertical([
                 Constraint::Length(1),
@@ -220,25 +374,38 @@ impl Registration {
                 );
             }
         } else {
-            f.render_widget(Line::from(self.thread.as_str()).cyan(), head);
-            let [name, note] =
+            let [details, note] =
                 Layout::vertical([Constraint::Fill(1), Constraint::Length(3)]).areas(body);
-            let cursor = if matches!(self.step, Step::Confirm) {
+            if matches!(self.step, Step::Confirm) {
                 help = "reg-confirm";
-                ""
+                f.render_widget(Line::from(lang.t("reg-review")).cyan(), head);
+                let mut lines = preview_lines(&self.thread, details.width, Color::Cyan);
+                lines.push(Line::from(lang.t("reg-name")));
+                lines.extend(preview_lines(&self.input, details.width, Color::Yellow));
+                let max = (lines.len() as u16).saturating_sub(details.height);
+                f.render_widget(
+                    Paragraph::new(lines).scroll((self.scroll.min(max), 0)),
+                    details,
+                );
             } else {
                 help = "reg-edit";
-                "▏"
-            };
-            let text = format!("{}\n{}{cursor}", lang.t("reg-name"), self.input);
-            f.render_widget(
-                Paragraph::new(text).yellow().wrap(Wrap { trim: false }),
-                name,
-            );
-            let note_text = if self.error.is_empty() {
-                lang.t("reg-note").gray()
+                f.render_widget(Line::from(self.thread.as_str()).cyan(), head);
+                f.render_widget(
+                    Paragraph::new(format!("{}\n{}▏", lang.t("reg-name"), self.input))
+                        .yellow()
+                        .wrap(Wrap { trim: false }),
+                    details,
+                );
+            }
+            let note_text = if let Some(error) = self.error {
+                lang.t(error).red()
             } else {
-                self.error.as_str().red()
+                lang.t(if self.harness == "codex" {
+                    "reg-note"
+                } else {
+                    "reg-connect"
+                })
+                .gray()
             };
             f.render_widget(Paragraph::new(note_text).wrap(Wrap { trim: false }), note);
         }
@@ -267,6 +434,158 @@ mod tests {
             db,
             &Messages::load(Some("en")).unwrap(),
         )
+    }
+
+    #[test]
+    fn host_selection_and_namespaced_ids_match_the_adapters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("agent-mail.sqlite3");
+        let conn = mail::open(&db).unwrap();
+        save(&db, A, "Codex").unwrap();
+        for (choice, harness) in [('2', "claude-code"), ('3', "deepseek"), ('4', "my-host_2")] {
+            let mut form = Registration::new();
+            press(&mut form, KeyCode::Char(choice), &db);
+            if choice == '4' {
+                form.paste(harness);
+                press(&mut form, KeyCode::Enter, &db);
+            }
+            form.paste(A);
+            press(&mut form, KeyCode::Enter, &db);
+            let key = format!("{harness}:{A}");
+            assert_eq!(form.thread, key);
+            assert!(!wake::valid_uuid(&key));
+            form.paste("same title");
+            press(&mut form, KeyCode::Enter, &db);
+            assert_eq!(
+                conn.query_row(
+                    "SELECT count(*) FROM sessions WHERE thread=?",
+                    [&key],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                0
+            );
+            let Outcome::Selected(id) = press(&mut form, KeyCode::Enter, &db) else {
+                panic!("missing selection");
+            };
+            assert_eq!(save(&db, &key, "other title").unwrap(), id);
+            assert_eq!(
+                conn.query_row(
+                    "SELECT title FROM sessions WHERE id=? AND thread=?",
+                    [&id, &key],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+                "same title"
+            );
+        }
+        assert_eq!(
+            mail::sessions(&conn, "").unwrap()["sessions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+        assert!(!db.with_extension("sqlite3.wake.json").exists());
+    }
+
+    #[test]
+    fn invalid_bindings_cannot_alias_or_partially_register() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("test.sqlite3");
+        let mut form = Registration::new();
+        press(&mut form, KeyCode::Char('4'), &db);
+        for bad in [
+            "codex",
+            "claude-code",
+            "deepseek",
+            "4name",
+            "MyHost",
+            "bad/name",
+            "host:sub",
+        ] {
+            form.paste(bad);
+            press(&mut form, KeyCode::Enter, &db);
+            assert!(matches!(form.step, Step::Harness));
+            assert!(form.error.is_some());
+            form.input.clear();
+        }
+        form.paste("other");
+        press(&mut form, KeyCode::Enter, &db);
+        for bad in ["", "   ", "a\nb", "one\u{202e}two", &"a".repeat(513)] {
+            form.paste(bad);
+            press(&mut form, KeyCode::Enter, &db);
+            assert!(matches!(form.step, Step::Session));
+            form.input.clear();
+        }
+        form.paste("中文:Session-1");
+        press(&mut form, KeyCode::Enter, &db);
+        assert_eq!(form.thread, "other:中文:Session-1");
+        assert!(matches!(
+            press(&mut form, KeyCode::Esc, &db),
+            Outcome::Cancel
+        ));
+        assert!(!db.exists());
+    }
+
+    #[test]
+    fn host_menu_and_connection_help_fit_small_terminals() {
+        let mut term = Terminal::new(TestBackend::new(54, 14)).unwrap();
+        for lang in ["zh-CN", "en"] {
+            let lang = Messages::load(Some(lang)).unwrap();
+            let mut form = Registration::new();
+            term.draw(|f| form.render(f, &lang)).unwrap();
+            let screen = term.backend().to_string();
+            for host in HOSTS {
+                assert!(screen.contains(host));
+            }
+            form.choose_host(1);
+            term.draw(|f| form.render(f, &lang)).unwrap();
+            assert!(
+                term.backend()
+                    .to_string()
+                    .contains("CLAUDE_CODE_SESSION_ID")
+            );
+        }
+    }
+
+    #[test]
+    fn preview_keeps_unicode_clusters_intact() {
+        let title = "中e\u{301}👩🏽‍💻🇨🇳".repeat(14);
+        for width in [52, 53, 77] {
+            let lines = preview_lines(&title, width, Color::Yellow);
+            assert!(lines.iter().all(|l| l.width() <= usize::from(width)));
+            let clusters = |line: &Line| {
+                line.styled_graphemes(Style::default())
+                    .map(|g| g.symbol.to_owned())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                lines.iter().flat_map(clusters).collect::<Vec<_>>(),
+                clusters(&Line::from(title.as_str()))
+            );
+        }
+    }
+
+    #[test]
+    fn preview_scrolls_to_the_end_of_long_session_ids_and_titles() {
+        let lang = Messages::load(Some("zh-CN")).unwrap();
+        let mut form = Registration::new();
+        form.choose_host(1);
+        let db = Path::new("unused");
+        form.paste(&format!("{}END", ("a".repeat(49) + " ").repeat(10)));
+        press(&mut form, KeyCode::Enter, db);
+        form.paste(&format!("{}末尾", "中".repeat(126)));
+        press(&mut form, KeyCode::Enter, db);
+        let mut term = Terminal::new(TestBackend::new(54, 14)).unwrap();
+        let mut seen_end = false;
+        for _ in 0..10 {
+            term.draw(|f| form.render(f, &lang)).unwrap();
+            seen_end |= term.backend().to_string().contains("END");
+            press(&mut form, KeyCode::PageDown, db);
+        }
+        assert!(seen_end);
+        assert!(term.backend().to_string().contains("末尾"));
     }
 
     #[test]

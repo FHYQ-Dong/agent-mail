@@ -54,7 +54,8 @@ test('password registration, logout, username login and profile editing keep cre
  expect(f.result.textContent).toContain('有误')
  f.password.value=password
  await f.login.onclick()
- expect(requests.at(-1).body.tenant).toBe('mail-测试')
+ expect(requests.at(-2).body.tenant).toBe('mail-测试')
+ expect(requests.at(-1)).toEqual({path:'/manage/members',auth:undefined,body:{tenant}})
  expect(f.result.textContent).toContain('已登录')
  expect(f.result.textContent).not.toContain(key)
  expect(f.password.value).toBe('')

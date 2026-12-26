@@ -68,7 +68,7 @@ def run(root, wrangler, exe=None):
             result = post("members", owner, tenant=name, profile=True)
             assert result["tenant"] == result["username"] == tenant
             assert result["displayName"] == profile["displayName"]
-            assert result["devices"] == [{"device": device}]
+            assert result["devices"] == [{"device": device, "name": ""}]
         post("profile", by_key["owner"], tenant="key_01", username="Key_01", displayName="共享昵称")
         key_profile = post("members", by_key["owner"], tenant="key_01", profile=True)
         assert key_profile["tenant"] == "Key_01"
@@ -111,9 +111,33 @@ def run(root, wrangler, exe=None):
                 check=True,
                 timeout=25,
             )
-            assert post("members", new_key, tenant="测试者-A")["devices"] == [{"device": native_id}]
+            assert post("members", new_key, tenant="测试者-A")["devices"] == [{"device": native_id, "name": ""}]
             subprocess.run([*cli, "device", "publish"], capture_output=True, check=True, timeout=25)
             print("PASS native manual pairing by Chinese username and device card publication")
+
+            def native(*args, ok=True):
+                result = subprocess.run([*cli, *args], capture_output=True, timeout=25, check=False)
+                assert (result.returncode == 0) == ok, args
+                return (result.stdout + result.stderr).decode()
+
+            target = {"device": native_id, "tenant": pair["tenant"]}
+            assert "Enrollment verified" in native("device", "status")
+            native("device", "rename", "  工作站 A  ")
+            assert post("members", new_key, tenant=pair["tenant"])["devices"] == [
+                {"device": native_id, "name": "工作站 A"}
+            ]
+            post("rename-device", new_key, **target, name="新名称")
+            assert "新名称" in native("device", "status")
+            native("sync", "--pause")
+            assert "Sync paused" in native("device", "status")
+            native("device", "rename", "ignored", ok=False)
+            native("sync", "--resume")
+            assert "新名称" in native("device", "status")
+            native("device", "rename", "")
+            assert "(not set)" in native("device", "status")
+            post("revoke", new_key, **target)
+            assert "credentials rejected" in native("device", "status", ok=False)
+            print("PASS native profile, two-way naming, pause and resume, clear and revoke")
 
         barrier = Barrier(2)
 
