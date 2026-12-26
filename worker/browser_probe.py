@@ -23,7 +23,8 @@ def run(root, wrangler, exe):
                 raise RuntimeError(f"{name} expected {status}, got {response.status_code}")
             return response.json()
 
-        info = post("signup", operator, 201)
+        info = post("signup", operator, 201, username="浏览器-01")
+        assert info["tenant"] == "浏览器-01"
         tenant, owner = info["tenant"], info["owner"]
         token = secrets.token_urlsafe(32)
         challenge = hashlib.sha256(token.encode()).hexdigest()
@@ -52,8 +53,9 @@ def run(root, wrangler, exe):
 
         # A second, password-based account uses the same approval endpoint.
         session = secrets.token_urlsafe(32)
-        account = post("signup", operator, 201, salt=secrets.token_hex(16),
+        account = post("signup", operator, 201, username="设备配对.组", salt=secrets.token_hex(16),
                        verifier=hashlib.sha256(session.encode()).hexdigest())
+        assert account["tenant"] == "设备配对.组"
         command = [str(exe.resolve()), "--data-dir", str(root / "browser")]
         with subprocess.Popen([*command, "device", "pair", "--url", url, "--no-browser"],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True,

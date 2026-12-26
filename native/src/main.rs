@@ -192,10 +192,10 @@ fn setup(
             .as_table_like_mut()
             .context("Expected session_mail table")?;
         let added = add_proxy_vars(existing)?;
-        ensure!(
-            options.wake || !added.is_empty(),
-            "session_mail already configured. No changes made"
-        );
+        if !options.wake && added.is_empty() {
+            println!("session_mail already configured. No changes made");
+            return Ok(());
+        }
         println!(
             "{}\nKeep existing session_mail settings. Add env_vars: {added}",
             path.display()

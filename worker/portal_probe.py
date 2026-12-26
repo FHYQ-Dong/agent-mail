@@ -34,13 +34,14 @@ def run_portal(root, wrangler, exe):
             return r.json()
 
         assert "Agent Mail" in api.get("/").text
-        post("signup", expected=403)
+        post("signup", expected=403, username="closed-test")
         post("policy", "bad", expected=403, enabled=True)
         post("policy", operator, enabled=True)
-        a = post("signup", expected=201)
-        b = post("signup", expected=201)
+        a = post("signup", expected=201, username="研发组.A-1")
+        b = post("signup", expected=201, username="peer_test")
+        assert a["tenant"] == "研发组.A-1" and b["tenant"] == "peer_test"
         post("policy", operator, enabled=False)
-        post("signup", expected=403)
+        post("signup", expected=403, username="closed-test")
         tenant, owner = a["tenant"], a["owner"]
         post("issue", b["owner"], 403, tenant=tenant, device=device)
         code = post("issue", owner, 201, tenant=tenant, device=device)["code"]
@@ -51,6 +52,7 @@ def run_portal(root, wrangler, exe):
         post("redeem", code, 403, tenant=tenant, device=device, digest="0" * 64)
         settings = daemon._read(db, daemon.config_path(db).read_bytes())
         assert settings["tenant"] == tenant and settings["url"] == url
+        assert settings["token"].startswith("amw_") and len(settings["token"]) == 47
         first = Replica(Mailboxes(db), key, tenant)
         assert first.device == device
         peer_dir = root / "bob"
@@ -58,16 +60,16 @@ def run_portal(root, wrangler, exe):
         peer_db = peer_dir / "agent-mail.sqlite3"
         second = Replica(Mailboxes(peer_db), other, tenant)
         assert second.device == other_id
-        token = f"amw_{tenant}_{secrets.token_urlsafe(32)}"
+        token = f"amw_{secrets.token_urlsafe(32)}"
         code = post("issue", owner, 201, tenant=tenant, device=other_id)["code"]
         post("redeem", code, 201, tenant=tenant, device=other_id, digest=hashlib.sha256(token.encode()).hexdigest())
         x = first.store.register("x", "Alice")["mailbox_id"]
         y = second.store.register("y", "Bob")["mailbox_id"]
         bcard = root / "bob.json"
-        bcard.write_text(json.dumps(vars(second.card(y))), encoding="utf8")
+        bcard.write_text(json.dumps(vars(second.card(y)), ensure_ascii=False), encoding="utf8")
         acard = root / "alice.json"
         subprocess.run([*cli, "device", "export", "title:Alice", str(acard)], check=True)
-        assert json.loads(acard.read_text()) == vars(first.card(x))
+        assert json.loads(acard.read_text(encoding="utf8")) == vars(first.card(x))
         trust = [*cli, "device", "trust", x, str(bcard), "--alias", "Bob", "--fingerprint"]
         assert subprocess.run([*trust, "wrong"], check=False, capture_output=True).returncode != 0
         subprocess.run([*trust, second.card(y).fingerprint], check=True)
@@ -102,7 +104,7 @@ def run_portal(root, wrangler, exe):
         subprocess.run([*cli, "sync", "--resume"], check=True)
         assert daemon._read(db, daemon.config_path(db).read_bytes()) == settings
         for command, replica in ((cli, first), (peer, fresh)):
-            output = subprocess.check_output([*command, "device", "publish"], text=True)
+            output = subprocess.check_output([*command, "device", "publish"], encoding="utf8")
             assert replica.device_card.fingerprint in output
         assert api.put("/v1/cards/" + first.device, headers=auth, json=vars(fresh.device_card)).status_code == 403
         a2 = first.store.register("a2", "Public A", tags=["team"])["mailbox_id"]

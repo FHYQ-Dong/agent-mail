@@ -2,6 +2,10 @@
 
 让 Codex、Claude Code 和 DeepSeek Harness 的会话通过本机邮箱异步收发、回复和确认。Rust 客户端支持 Windows x64、Linux x86_64 / ARM64、macOS Apple Silicon / Intel。运行客户端无需 Python，本机使用不需要 Worker。
 
+## 0.3.1 账户和设备
+
+用户名由注册者选定，直接用作租户 ID。使用 0.3.1 客户端连接新版 Worker 时需重新注册并配对设备。已登录的浏览器可在 7 天内直接打开配对链接并核对校验码。旧版设备身份与新协议不兼容。已有本地消息请先备份，详见[安装与升级](docs/scoop.md)。
+
 ## 从 GitHub 安装
 
 ~~~powershell
@@ -24,7 +28,7 @@ agent-mail setup codex
 agent-mail setup codex --apply
 ~~~
 
-重载宿主，让两个会话分别用 register_session 登记不同标题。需要空闲唤醒时按上面的唤醒文档配置启动器和白名单。设备配对后，有 MCP 或 Channel 客户端在线就会维护一条共享同步连接。全部退出后由中继暂存离线消息。仅与可信本机进程共享数据库，本地 SQLite 正文明文存储。
+重载宿主，打开 TUI 按 **1 → R** 搜索并登记本机 Codex 会话，也可让会话直接调用 register_session。按 **4** 检查 Codex 配置状态。需要空闲唤醒时按上面的唤醒文档配置启动器和白名单。设备配对后，有 MCP 或 Channel 客户端在线就会维护一条共享同步连接。全部退出后由中继暂存离线消息。仅与可信本机进程共享数据库，本地 SQLite 正文明文存储。
 
 同一数据库的本地通信可以完全离线。跨设备时两端先运行 `agent-mail device pair`，确认自己的站点地址，再在浏览器里核对设备 ID 与校验码。默认示例站点不保证开放注册。登记后还需要相互核对公钥指纹，按需共享邮箱。
 

@@ -117,6 +117,7 @@ class Device:
         if not self.container:
             config = daemon._read(self.db, daemon.config_path(self.db).read_bytes())
             require(config["tenant"] == tenant and config["url"] == str(api.base_url).rstrip("/"), "config")
+            require(re.fullmatch(r"amw_[a-zA-Z0-9_-]{43}", config["token"]), "device token format")
             self.auth = {"Authorization": "Bearer " + config["token"]}
             require(api.get("/v1/me", headers=self.auth).json()["device"] == self.id, "wrong device")
         replay = api.post("/manage/redeem", headers={"Authorization": "Bearer " + code},
@@ -349,7 +350,8 @@ def main():
     args = parser.parse_args()
     require(re.fullmatch(r"[a-z0-9.-]+", args.domain), "invalid domain")
     tenant, owner = sys.stdin.readline().strip().split()
-    require(re.fullmatch(r"web-[0-9a-f]{32}", tenant) and re.fullmatch(r"[\w-]{43}", owner), "credential")
+    require(re.fullmatch(r"probe-[0-9a-f]{24}", tenant) and re.fullmatch(r"[a-zA-Z0-9_-]{43}", owner),
+            "expected dedicated test tenant credential")
     with tempfile.TemporaryDirectory(prefix="mail-accept-") as temp:
         root = Path(temp).resolve()
         exe = root / args.exe.name

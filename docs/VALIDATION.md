@@ -1,5 +1,16 @@
 # Agent Mail 通信验证记录
 
+## 0.3.1 · 本地验证
+
+Windows MSVC 发布模式通过 29 项 Rust 测试，Python 75 项，Bun 20 项。临时 Wrangler 和隔离 Edge 验证用户名注册、重名拒绝、跨页登录、关闭浏览器再打开、主动退出和移动宽度。配对页面仍需核对校验码并确认。中文用户名通过手动配对、浏览器配对、Rust 与 Python 加密收发及设备撤销测试。
+
+验证账户接口和会话时仅使用临时站点与虚构数据。将环境变量 WRANGLER_JS 设为本机的 wrangler/bin/wrangler.js 路径，从项目根目录运行下列命令。
+
+~~~powershell
+uv run --locked python -m worker.username_probe --wrangler $env:WRANGLER_JS --exe native/target/release/agent-mail.exe
+uv run --locked python -m worker.session_probe --wrangler $env:WRANGLER_JS
+~~~
+
 ## Rust 0.3.0 · 2026-12-26
 
 Windows MSVC 和 Linux x86_64 各通过 18 项 Rust release 测试。Python 回归 75 项，Bun 页面、队列和 DSH 共 19 项。同一 stdio MCP 中两个同名会话通过独立 thread ID 和邮箱 ID 离线通信。另见[调用链与断网复测](wake-cross.md)和[同步请求数](sync-optimization.md)。
@@ -37,7 +48,7 @@ Windows 与 Linux 各通过 17 项 Rust release 测试。最终发行包 SHA256 
 
 ## 如何重复公网验收
 
-仅在自己的站点使用。脚本会发送合成消息并产生实际 Worker 用量。要求 Windows PowerShell 7、已构建的 MSVC 程序、uv 锁定依赖和独立验收租户。首次在新站点运行才需要额外加 `-CreateProbeTenant`，从本机 DPAPI 站点密钥代建一个持久化测试租户。租户管理凭据按当前 Windows 用户加密存放到 `%LOCALAPPDATA%\AgentMail\operations\<域名>.probe.xml`。保留该文件用于后续复测，不用日常租户。默认没有该文件会中止。首次创建后不再读取站点密钥。
+仅在自己的站点使用。脚本会发送合成消息并产生实际 Worker 用量。要求 Windows PowerShell 7、已构建的 MSVC 程序、uv 锁定依赖和独立验收租户。0.3.1 采用全新的用户名 ID，首次运行需要额外加 `-CreateProbeTenant`，从本机 DPAPI 站点密钥代建一个持久化测试租户。租户管理凭据按当前 Windows 用户加密存放到 `%LOCALAPPDATA%\AgentMail\operations\<域名>.probe-user.xml`。保留该文件用于后续复测，不用日常租户。默认没有该文件会中止。首次创建后不再读取站点密钥。
 
 ~~~powershell
 $site = 'mail.example.com' # 替换成自己的域名

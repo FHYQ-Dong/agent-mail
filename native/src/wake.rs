@@ -12,8 +12,8 @@ use std::{
 };
 use uuid::Uuid;
 
-const SETTING: &str = "chatgpt.cliExecutable";
-const LAUNCHER: &str = "agent-mail-launcher.json";
+pub(crate) const SETTING: &str = "chatgpt.cliExecutable";
+pub(crate) const LAUNCHER: &str = "agent-mail-launcher.json";
 #[derive(Args)]
 pub struct Setup {
     /// Enable agent messages and wire the VS Code stdio launcher (still requires per-session allow)
@@ -53,7 +53,7 @@ pub fn home() -> Result<PathBuf> {
     ensure!(dir.is_absolute(), "CODEX_HOME must be absolute");
     Ok(dir)
 }
-fn settings_file() -> Result<PathBuf> {
+pub(crate) fn settings_file() -> Result<PathBuf> {
     let root = if cfg!(windows) {
         PathBuf::from(env::var_os("APPDATA").context("Specify --settings")?)
     } else if cfg!(target_os = "macos") {
@@ -67,7 +67,7 @@ fn settings_file() -> Result<PathBuf> {
     };
     Ok(root.join("Code/User/settings.json"))
 }
-fn alias_name() -> &'static str {
+pub(crate) fn alias_name() -> &'static str {
     if cfg!(windows) {
         "agent-mail-codex.exe"
     } else {
@@ -97,7 +97,7 @@ fn stock_codex() -> Result<PathBuf> {
         .find(|x| x.is_file())
         .context("No Codex in PATH. Specify --binary")
 }
-fn acl(db: &Path) -> PathBuf {
+pub(crate) fn acl(db: &Path) -> PathBuf {
     let mut file = db.as_os_str().to_owned();
     file.push(".wake.json");
     file.into()
@@ -245,6 +245,83 @@ pub fn apply(edits: Vec<Edit>) -> Result<()> {
     Ok(())
 }
 
+// 0.3.0 sometimes emitted the Windows launcher path with bare backslashes.
+// Only repair the known, unambiguous literal for this exact launcher. Parsing
+// the result below must still succeed before setup can write anything.
+fn repair_legacy_path(text: &str, path: &str) -> Option<String> {
+    if !path.contains('\\') || path.contains(['"', '\r', '\n']) {
+        return None;
+    }
+    let token = format!("\"{path}\"");
+    let mut occurrences = text.match_indices(&token);
+    let (offset, _) = occurrences.next()?;
+    if occurrences.next().is_some() {
+        return None;
+    }
+    let before = text[..offset].rsplit(['\n', '{', ',']).next()?.trim();
+    if before.strip_suffix(':')?.trim() != format!("\"{SETTING}\"") {
+        return None;
+    }
+    Some(text.replacen(&token, &serde_json::to_string(path).ok()?, 1))
+}
+
+fn set_launcher_path(root: &CstRootNode, path: &str) -> Result<String> {
+    let object = root
+        .object_value_or_create()
+        .context("Expected settings object")?;
+    // jsonc-parser 0.26's string constructor only escapes quotes. Use the
+    // JSON encoder for the complete literal, including Windows separators.
+    if let Some(property) = object.get(SETTING) {
+        property.set_value(jsonc_parser::json!(""));
+    } else {
+        object.append(SETTING, jsonc_parser::json!(""));
+    }
+    object
+        .get(SETTING)
+        .and_then(|p| p.value())
+        .and_then(|v| v.as_string_lit())
+        .context("Missing launcher setting")?
+        .set_raw_value(serde_json::to_string(path)?);
+    let text = root.to_string();
+    let parsed = CstRootNode::parse(&text, &ParseOptions::default())?;
+    let literal = parsed
+        .object_value_or_create()
+        .and_then(|o| o.get(SETTING))
+        .and_then(|p| p.value())
+        .context("Missing launcher setting after encoding")?;
+    ensure!(
+        serde_json::from_str::<String>(&literal.to_string())? == path,
+        "Launcher path changed while encoding settings"
+    );
+    Ok(text)
+}
+
+#[cfg(test)]
+#[test]
+fn windows_launcher_path_round_trips_in_jsonc() {
+    let path = r"C:\Users\测试 user\scoop\apps\agent-mail\current\agent-mail-codex.exe";
+    let broken = format!("{{ \"chatgpt.cliExecutable\": \"{path}\" }}");
+    let repaired = repair_legacy_path(&broken, path).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&repaired).unwrap()[SETTING],
+        path
+    );
+    assert!(repair_legacy_path(&repaired, path).is_none());
+    assert!(repair_legacy_path(&broken.replace(SETTING, "unrelated"), path).is_none());
+    assert!(repair_legacy_path(&broken.repeat(2), path).is_none());
+    for doc in [
+        "{ /* keep */ }",
+        "{ /* keep */ \"chatgpt.cliExecutable\": null, }",
+    ] {
+        let parsed = CstRootNode::parse(doc, &ParseOptions::default()).unwrap();
+        let changed = set_launcher_path(&parsed, path).unwrap();
+        assert!(changed.contains("/* keep */"));
+        assert!(changed.contains(&serde_json::to_string(path).unwrap()));
+        let again = CstRootNode::parse(&changed, &ParseOptions::default()).unwrap();
+        assert_eq!(set_launcher_path(&again, path).unwrap(), changed);
+    }
+}
+
 pub fn plan(exe: &Path, db: &Path, args: &Setup) -> Result<Vec<Edit>> {
     let launch = home()?.join(LAUNCHER);
     let settings = match &args.settings {
@@ -256,12 +333,26 @@ pub fn plan(exe: &Path, db: &Path, args: &Setup) -> Result<Vec<Edit>> {
         "Choose a separate VS Code settings.json"
     );
     let old = Edit::read(&settings)?;
+    let alias = exe.with_file_name(alias_name());
+    let alias_str = alias.to_str().context("Invalid path")?;
+    let repaired = old
+        .as_deref()
+        .and_then(|text| repair_legacy_path(text, alias_str));
+    if repaired.is_some() {
+        println!(
+            "Repair unescaped Windows launcher path in {}",
+            settings.display()
+        );
+    }
     let root = CstRootNode::parse(
-        old.as_deref()
+        repaired
+            .as_deref()
+            .or(old.as_deref())
             .unwrap_or("{}")
             .trim_start_matches('\u{feff}'),
         &ParseOptions::default(),
-    )?;
+    )
+    .with_context(|| format!("Cannot parse VS Code settings {}", settings.display()))?;
     let object = root
         .object_value_or_create()
         .context("Expected settings object")?;
@@ -274,7 +365,6 @@ pub fn plan(exe: &Path, db: &Path, args: &Setup) -> Result<Vec<Edit>> {
         .flatten()
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    let alias = exe.with_file_name(alias_name());
     let old_launch = Edit::read(&launch)?;
     let existing_cfg: Option<Value> = old_launch
         .as_deref()
@@ -305,12 +395,18 @@ pub fn plan(exe: &Path, db: &Path, args: &Setup) -> Result<Vec<Edit>> {
             launch.display()
         );
     }
-    let alias_str = alias.to_str().context("Invalid path")?;
-    if let Some(property) = existing {
-        property.set_value(jsonc_parser::json!(alias_str));
+    let updated = if prior.as_deref() == Some(alias.as_path()) {
+        repaired
+            .or_else(|| old.clone())
+            .context("Missing VS Code settings")?
     } else {
-        object.append(SETTING, jsonc_parser::json!(alias_str));
-    }
+        let text = set_launcher_path(&root, alias_str)?;
+        if old.as_deref().is_some_and(|s| s.starts_with('\u{feff}')) {
+            format!("\u{feff}{text}")
+        } else {
+            text
+        }
+    };
     println!(
         "{}\n{}\n{} -> {}",
         launch.display(),
@@ -322,7 +418,7 @@ pub fn plan(exe: &Path, db: &Path, args: &Setup) -> Result<Vec<Edit>> {
     if old_launch.is_none() {
         edits.push(Edit::new(launch, None, serde_json::to_string_pretty(&cfg)?));
     }
-    edits.push(Edit::new(settings, old, root.to_string()));
+    edits.push(Edit::new(settings, old, updated));
     Ok(edits)
 }
 

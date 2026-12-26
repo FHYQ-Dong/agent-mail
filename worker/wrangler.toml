@@ -6,12 +6,12 @@ preview_urls = false
 
 [[durable_objects.bindings]]
 name = "MAILBOXES"
-class_name = "TenantQueue"
+class_name = "MailQueue"
 
 [[durable_objects.bindings]]
 name = "ACCOUNTS"
-class_name = "Accounts"
+class_name = "MailAccounts"
 
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["TenantQueue", "Accounts"]
+new_sqlite_classes = ["MailQueue", "MailAccounts"]

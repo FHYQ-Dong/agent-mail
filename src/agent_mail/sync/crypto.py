@@ -15,6 +15,14 @@ from cryptography.hazmat.primitives.hpke import AEAD, KDF, KEM, Suite
 SUITE = Suite(KEM.X25519, KDF.HKDF_SHA256, AEAD.AES_256_GCM)
 DOMAIN = b"AgentMail/v1/HPKE-X25519-SHA256-AES256GCM-Ed25519\x00"
 
+# Keep the local character ranges aligned with native/src/device.rs. The Worker
+# checks Script=Han at registration. Never case-fold a tenant in the card bytes.
+_HAN = (
+    r"\u2e80-\u2fdf\u3005\u3007\u3021-\u3029\u3038-\u303b\u3400-\u4dbf"
+    r"\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002fa1f\U00030000-\U0003347f"
+)
+_TENANT = re.compile(rf"[A-Za-z0-9{_HAN}][A-Za-z0-9{_HAN}._-]{{2,31}}")
+
 
 def encode(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
@@ -45,7 +53,7 @@ class Card:
 
     def __post_init__(self):
         identifier(self.box)
-        if not isinstance(self.tenant, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", self.tenant):
+        if not isinstance(self.tenant, str) or not _TENANT.fullmatch(self.tenant):
             raise ValueError("Invalid tenant")
         x25519.X25519PublicKey.from_public_bytes(raw(self.encryption))
         ed25519.Ed25519PublicKey.from_public_bytes(raw(self.signing))

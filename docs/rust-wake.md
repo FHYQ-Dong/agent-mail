@@ -6,6 +6,8 @@ macOS 使用默认的 `~/Library/Application Support/Code/User/settings.json`。
 
 ## 1. 预览后启用
 
+在 `agent-mail tui` 按 **4** 可检查本机配置状态，按 **F5** 刷新。若 0.3.0 在 Windows 写入启动器路径后提示 `Invalid escape`，升级后重新预览 W。仅当未转义的值与当前启动器完整路径唯一匹配时才会提出修复，确认应用时会备份原设置。其他 JSONC 语法错误需单独检查。
+
 关闭正在工作的会话前先等任务完成。在已安装 Agent Mail 的终端中执行。
 
 ~~~powershell

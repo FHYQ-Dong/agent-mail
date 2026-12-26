@@ -17,7 +17,7 @@ use std::{
 use tungstenite::Message;
 
 const BIN: &str = env!("CARGO_BIN_EXE_agent-mail");
-const TENANT: &str = "web-1234567890abcdef1234567890abcdef";
+const TENANT: &str = "测试组.Agent-1";
 
 fn until(seconds: u64, description: &str, test: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(seconds);
@@ -101,7 +101,18 @@ fn respond(mut stream: TcpStream, state: &State, device: &str) {
         if let Some(len) = line.strip_prefix("content-length:") {
             size = len.trim().parse().unwrap();
         }
-        if line.starts_with("authorization: bearer ") {
+        if let Some(bearer) = line.strip_prefix("authorization: bearer ") {
+            if !request.contains("/manage/redeem") {
+                assert!(
+                    bearer.trim().strip_prefix("amw_").is_some_and(|token| {
+                        token.len() == 43
+                            && token
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                    }),
+                    "unexpected device token format"
+                );
+            }
             auth = true;
         }
     }

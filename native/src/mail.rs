@@ -120,6 +120,25 @@ fn changes(db: &Connection, t: &str, a: &V) -> Result<V> {
         );
     }
 }
+fn mailbox_id(db: &Connection, thread: &str) -> Result<String> {
+    db.query_row("SELECT id FROM sessions WHERE thread=?", [thread], |r| {
+        r.get(0)
+    })
+    .optional()?
+    .ok_or_else(|| anyhow::anyhow!("Call register_session first"))
+}
+
+// An explicit register_session may update metadata. A host view or TUI selection
+// must not overwrite it, even when both writers discover a new thread at once.
+pub(crate) fn ensure_mailbox(db: &Connection, thread: &str, title: &str) -> Result<String> {
+    ensure!(!title.trim().is_empty(), "Missing title");
+    db.execute(
+        "INSERT INTO sessions VALUES(?,?,?,'','[]') ON CONFLICT(thread) DO NOTHING",
+        params![Uuid::new_v4().to_string(), thread, title.trim()],
+    )?;
+    mailbox_id(db, thread)
+}
+
 pub fn call(db: &mut Connection, t: &str, n: &str, a: &V) -> Result<V> {
     if n == "host_wakeup" {
         return crate::channel::host_wakeup(db, t, a);
@@ -131,12 +150,6 @@ pub fn call(db: &mut Connection, t: &str, n: &str, a: &V) -> Result<V> {
         return sessions(db, a["query"].as_str().unwrap_or(""));
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if n == "host_timeline" {
-        tx.execute(
-            "INSERT INTO sessions VALUES(?,?,?,'','[]') ON CONFLICT(thread) DO NOTHING",
-            params![Uuid::new_v4().to_string(), t, field(a, "title")?.trim()],
-        )?;
-    }
     if n == "register_session" {
         let tags = a.get("tags").cloned().unwrap_or(json!([]));
         ensure!(
@@ -145,10 +158,11 @@ pub fn call(db: &mut Connection, t: &str, n: &str, a: &V) -> Result<V> {
         );
         tx.execute("INSERT INTO sessions VALUES(?,?,?,?,?) ON CONFLICT(thread) DO UPDATE SET title=excluded.title,project=excluded.project,tags=excluded.tags",params![Uuid::new_v4().to_string(),t,field(a,"title")?.trim(),a["project"].as_str().unwrap_or(""),tags.to_string()])?;
     }
-    let me: String = tx
-        .query_row("SELECT id FROM sessions WHERE thread=?", [t], |r| r.get(0))
-        .optional()?
-        .ok_or_else(|| anyhow::anyhow!("Call register_session first"))?;
+    let me = if n == "host_timeline" {
+        ensure_mailbox(&tx, t, field(a, "title")?)?
+    } else {
+        mailbox_id(&tx, t)?
+    };
     let mid = || field(a, "message_id");
     let result = match n {
         "host_timeline" => {

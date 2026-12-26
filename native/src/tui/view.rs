@@ -1,4 +1,4 @@
-use super::{App, Operation, PAGES, Page, Prompt};
+use super::{App, Operation, PAGES, Page, Prompt, status::Check};
 use ratatui::{
     prelude::*,
     widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Tabs, Wrap},
@@ -20,11 +20,46 @@ fn show(f: &mut Frame, area: Rect, title: String, body: String, scroll: u16) {
         area,
     );
 }
+fn show_setup(f: &mut Frame, area: Rect, a: &App) {
+    let mut text = Text::default();
+    if !a.report.is_empty() {
+        text.extend(Text::from(a.report.clone()).lines);
+    }
+    if a.preview.is_none() {
+        for (label, check) in a.setup.rows() {
+            let value = a.t(check.label());
+            let status = match check {
+                Check::Ready => value.green(),
+                Check::Missing | Check::Disabled => value.yellow(),
+                _ => value.red(),
+            };
+            text.push_line(Line::from(vec![format!("{label:<25} ").into(), status]));
+        }
+        let grants = a
+            .setup
+            .grants
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| a.t("wake-unknown"));
+        text.push_line(format!("{}  {grants}", a.t("setup-grants")));
+        text.push_line(a.t("setup-note").gray());
+    }
+    f.render_widget(
+        Paragraph::new(text)
+            .block(panel(format!("Codex · {}", a.t("setup-local"))))
+            .wrap(Wrap { trim: false })
+            .scroll((a.report_scroll, 0)),
+        area,
+    );
+}
 pub(super) fn render(f: &mut Frame, a: &App) {
     let t = |k| a.t(k);
     let area = f.area();
     if area.width < 54 || area.height < 14 {
         f.render_widget(Paragraph::new(t("small")).wrap(Wrap { trim: false }), area);
+        return;
+    }
+    if let Some(reg) = &a.registration {
+        reg.render(f, &a.lang);
         return;
     }
     let [head, tabs, body, hint, keys] = Layout::vertical([
@@ -122,7 +157,7 @@ pub(super) fn render(f: &mut Frame, a: &App) {
                 left,
                 &mut state,
             );
-            let (title, detail) = if !a.report.is_empty() {
+            let (title, detail) = if !a.report.is_empty() && (is_history || b.is_none()) {
                 (t("status"), a.report.clone())
             } else if is_history {
                 if let Some(m) = a.model.letters.get(a.model.letter) {
@@ -159,17 +194,22 @@ pub(super) fn render(f: &mut Frame, a: &App) {
                 (
                     m.title.clone(),
                     format!(
-                        "{}\n{}\n\n{}    {}\n{}    {}\n{}    {}\n{}    {}",
+                        "{}{}\n{}\n{}    {}\n{}    {}\n{}    {}\n{}    {}",
+                        if a.report.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{}\n", a.report)
+                        },
                         t("id"),
                         m.id,
+                        t("wake-policy"),
+                        t(if m.codex { m.wake } else { "none" }),
                         t("new"),
                         m.unread,
                         t("project"),
                         m.project,
                         t("tags"),
-                        m.tags,
-                        t("wake-policy"),
-                        t(if m.codex { m.wake } else { "none" })
+                        m.tags
                     ),
                 )
             } else {
@@ -221,13 +261,14 @@ pub(super) fn render(f: &mut Frame, a: &App) {
             "device-help"
         }
         Page::Setup => {
-            let info = if a.report.is_empty() {
-                format!("{}\n\n{}", t("setup-intro"), t("setup-note"))
+            show_setup(f, body, a);
+            if a.preview.is_some() {
+                "setup-preview-help"
+            } else if !a.report.is_empty() {
+                "setup-report-help"
             } else {
-                a.report.clone()
-            };
-            show(f, body, t("setup"), info, a.report_scroll);
-            "setup-help"
+                "setup-help"
+            }
         }
     };
     f.render_widget(Line::from(t(help)).cyan(), hint);
@@ -272,13 +313,85 @@ pub(super) fn render(f: &mut Frame, a: &App) {
 mod tests {
     use super::*;
     use crate::tui::Messages;
-    use crossterm::event::{KeyCode, KeyModifiers};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::backend::TestBackend;
     fn screen(a: &App) -> String {
         let mut term = Terminal::new(TestBackend::new(90, 24)).unwrap();
         term.draw(|f| render(f, a)).unwrap();
         // Ratatui skips the padding cells following double-width CJK glyphs.
         term.backend().to_string()
+    }
+    #[test]
+    fn codex_status_and_shortcuts_fit_minimum_terminal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent-mail.sqlite3");
+        let _writer = crate::mail::open(&path).unwrap();
+        let mut app = App::new(&path, Messages::load(Some("en")).unwrap()).unwrap();
+        app.page = Page::Setup;
+        app.setup.mcp = Check::Ready;
+        app.setup.vscode = Check::Invalid;
+        app.setup.grants = Some(2);
+        let mut term = Terminal::new(TestBackend::new(54, 14)).unwrap();
+        for (zh, ready, invalid, grants) in [
+            (false, "Configured", "Invalid", "Sessions allowed"),
+            (true, "已配置", "格式错误", "已授权自动唤醒"),
+        ] {
+            app.lang.zh = zh;
+            term.draw(|f| render(f, &app)).unwrap();
+            let screen = term.backend().to_string();
+            for expected in [
+                ready,
+                invalid,
+                grants,
+                "session_mail",
+                "multi_agent_v2",
+                "wake_on_agent_messages",
+                "agent-mail-launcher.json",
+                "settings.json",
+            ] {
+                assert!(screen.contains(expected), "Missing {expected} in {screen}");
+            }
+        }
+        app.preview = Some(true);
+        app.report = "Preview of setup".to_owned();
+        let preview = screen(&app);
+        assert!(preview.contains("Preview of setup"));
+        assert!(preview.contains("Esc"));
+        assert!(preview.contains("A 应用预览"));
+    }
+    #[test]
+    fn setup_scroll_and_input_shortcuts_stay_in_their_page() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent-mail.sqlite3");
+        let _writer = crate::mail::open(&path).unwrap();
+        let mut app = App::new(&path, Messages::load(Some("en")).unwrap()).unwrap();
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        app.key(key(KeyCode::Char('/'))).unwrap();
+        for c in ['R', 'W'] {
+            app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT))
+                .unwrap();
+        }
+        assert_eq!(app.input, "RW");
+        assert!(app.registration.is_none());
+        assert!(app.pending.is_none());
+        app.key(key(KeyCode::Esc)).unwrap();
+        app.page = Page::Setup;
+        app.key(key(KeyCode::PageDown)).unwrap();
+        assert_eq!(app.report_scroll, 0);
+        app.report = "Preview failed".into();
+        app.setup.vscode = Check::Invalid;
+        let shown = screen(&app);
+        for part in [
+            "Preview failed",
+            "VS Code",
+            "Invalid or unreadable",
+            "Esc back",
+        ] {
+            assert!(shown.contains(part), "{shown}");
+        }
+        app.key(key(KeyCode::Tab)).unwrap();
+        assert!(app.page == Page::Sessions);
+        assert!(app.report.is_empty());
     }
     #[test]
     fn navigates_and_masks() {

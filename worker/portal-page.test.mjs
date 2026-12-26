@@ -1,91 +1,78 @@
-import {test, expect} from 'bun:test'
-import {runInNewContext} from 'node:vm'
-import {page} from './portal-page.mjs'
+import {test,expect} from 'bun:test'
+import {portal} from './portal-fixture.mjs'
 
-test('browser pairing requires explicit approval and posts the selected device and public challenge',async()=>{
-  const html=page('test')
-  const fields=Object.fromEntries(Array.from(html.matchAll(/ id="(\w+)"/g),m=>[m[1],{value:''}]))
-  const requests=[]
-  const device='1'.repeat(32),challenge='abcdef01'.repeat(8)
-  let allow=false, cleaned=false
-  const fetch=async(path,init)=>{
-    requests.push({path,headers:init.headers,body:JSON.parse(init.body)})
-    return {ok:true,json:async()=>({enabled:false})}
-  }
-  runInNewContext(html.match(/<script nonce="test">([\s\S]*)<\/script>/)[1],{
-    document:{getElementById:id=>fields[id]},location:{hash:'#pair='+device+'.'+challenge},
-    history:{replaceState:()=>{cleaned=true}},fetch,confirm:()=>allow
-  })
-  await new Promise(resolve=>setTimeout(resolve,0))
-  expect(cleaned).toBe(true)
-  expect(fields.pairCheck.textContent).toBe('ABCD-EF01')
-  expect(fields.pairDevice.textContent).toBe(device)
-  await fields.approve.onclick()
-  fields.tenant.value='tenant'
-  fields.owner.value='private'
-  fields.device.value='changed'
-  await fields.approve.onclick()
-  expect(requests.map(r=>r.path)).toEqual(['/manage/status'])
-  allow=true
-  await fields.approve.onclick()
-  expect(requests[1].path).toBe('/manage/approve')
-  expect(requests[1].headers.Authorization).toBe('Bearer private')
-  expect(requests[1].body).toEqual({tenant:'tenant',device,challenge})
-  expect(fields.approve.disabled).toBe(true)
+const device='1'.repeat(32),challenge='abcdef01'.repeat(8)
+const pair='#pair='+device+'.'+challenge
+const tenant='abc'
+const account={tenant,username:'abc',displayName:'ABC'}
+
+test('restored session still requires explicit approval using the original browser challenge',async()=>{
+ let allow=false
+ const requests=[]
+ const {fields:f,location}=await portal(async(path,options)=>{
+  requests.push({path,auth:options.headers.Authorization,body:JSON.parse(options.body)})
+  return Response.json(path==='/manage/session'?account:{enabled:false})
+ },pair,()=>allow)
+ expect(location.hash).toBe('')
+ expect(f.account.hidden).toBe(false)
+ expect(f.pairCheck.textContent).toBe('ABCD-EF01')
+ expect(f.pairDevice.textContent).toBe(device)
+ f.device.value='changed'
+ await f.approve.onclick()
+ expect(requests.map(r=>r.path)).toEqual(['/manage/session','/manage/status'])
+ allow=true
+ await f.approve.onclick()
+ expect(requests.at(-1)).toEqual({path:'/manage/approve',auth:undefined,body:{tenant,device,challenge}})
+ expect(f.approve.disabled).toBe(true)
 })
 
-test('pairing accepts a password session and stops when it is cleared',async()=>{
-  const html=page('test')
-  const fields=Object.fromEntries(Array.from(html.matchAll(/ id="(\w+)"/g),m=>[m[1],{value:''}]))
-  const device='8'.repeat(32),challenge='f'.repeat(64)
-  const approvals=[]
-  const fetch=async(path,init)=>{
-    if(path==='/manage/password-info')return Response.json({salt:'a'.repeat(32)})
-    if(path==='/manage/approve')approvals.push(init.headers.Authorization)
-    return Response.json({enabled:false})
-  }
-  runInNewContext(html.match(/<script nonce="test">([\s\S]*)<\/script>/)[1],{
-    document:{getElementById:id=>fields[id]},location:{hash:'#pair='+device+'.'+challenge},
-    history:{replaceState:()=>{}},fetch,confirm:()=>true,crypto,TextEncoder,btoa
-  })
-  fields.tenant.value='web-'+'b'.repeat(32)
-  fields.password.value='local test passphrase'
-  await fields.login.onclick()
-  expect(fields.owner.value).toBe('')
-  await fields.approve.onclick()
-  expect(approvals[0]).toMatch(/^Bearer [a-zA-Z0-9_-]{43}$/)
-  fields.logout.onclick()
-  await fields.approve.onclick()
-  expect(approvals.length).toBe(1)
+test('password session only uses bearer on login and stops on expiration',async()=>{
+ const requests=[]
+ const {fields:f}=await portal(async(path,options)=>{
+  requests.push({path,auth:options.headers.Authorization})
+  if(path==='/manage/session'||path==='/manage/approve')return Response.json({},{status:401})
+  if(path==='/manage/password-info')return Response.json({salt:'a'.repeat(32)})
+  if(path==='/manage/login')return Response.json(account)
+  return Response.json({enabled:false})
+ },pair)
+ f.tenant.value=tenant
+ f.password.value='local test passphrase'
+ await f.login.onclick()
+ expect(requests.at(-1).auth).toMatch(/^Bearer [a-zA-Z0-9_-]{43}$/)
+ expect(f.owner.value).toBe('')
+ await f.approve.onclick()
+ expect(requests.at(-1)).toEqual({path:'/manage/approve',auth:undefined})
+ expect(f.result.textContent).toContain('过期')
+ expect(f.approve.disabled).toBe(true)
+ expect(f.account.hidden).toBe(true)
 })
 
-test('management page sends credentials only in the intended headers', async () => {
-  const html = page('test')
-  const fields = Object.fromEntries(Array.from(html.matchAll(/ id="(\w+)"/g), m=>[m[1],{value:''}]))
-  const requests = []
-  const fetch = async (path, init) => {
-    requests.push([path,init.headers.Authorization,init.body])
-    const data = {
-      status:{enabled:false},policy:{enabled:true},signup:{tenant:'tenant',owner:'private'},
-      issue:{code:'single',tenant:'tenant',device:'alice',expires:10000},revoke:{revoked:'alice'}
-    }[path.split('/').pop()]
-    return {ok:true,json:async()=>data}
-  }
-  runInNewContext(html.match(/<script nonce="test">([\s\S]*)<\/script>/)[1], {
-    document:{getElementById:id=>fields[id]},location:{origin:'https://example.org'},fetch,confirm:()=>true
-  })
-  await new Promise(resolve=>setTimeout(resolve,0))
-  expect(fields.signup.disabled).toBe(true)
-  fields.operator.value='secret'
-  await fields.open.onclick()
-  expect(fields.signup.disabled).toBe(false)
-  await fields.signup.onclick()
-  expect(fields.owner.value).toBe('private')
-  fields.device.value='alice'
-  await fields.issue.onclick()
-  expect(fields.result.textContent).toContain('agent-mail device pair --url https://example.org --tenant tenant')
-  expect(fields.result.textContent).toContain('single')
-  await fields.revoke.onclick()
-  expect(requests.map(r=>r[1])).toEqual([undefined,'Bearer secret',undefined,'Bearer private','Bearer private'])
-  for (const [path,,body] of requests) expect(path+body).not.toMatch(/private|secret|single/)
+test('admin credential and random owner are isolated from signup, issue and revoke',async()=>{
+ const requests=[]
+ const {fields:f}=await portal(async(path,init)=>{
+  const action=path.split('/').pop()
+  requests.push([action,init.headers.Authorization,init.body])
+  if(action==='session')return Response.json({},{status:401})
+  const data={status:{enabled:false},policy:{enabled:true},signup:{...account,owner:'private'},
+   issue:{code:'single',tenant,device,expires:10000},revoke:{revoked:device}}[action]
+  return Response.json(data)
+ })
+ expect(f.signup.disabled).toBe(true)
+ f.operator.value='secret'
+ await f.open.onclick()
+ expect(f.signup.disabled).toBe(false)
+ await f.signupTab.onclick()
+ f.signupName.value='abc'
+ f.keyOnly.checked=true
+ await f.signup.onclick()
+ expect(f.newKey.textContent).toBe('private')
+ await f.hideKey.onclick()
+ expect(f.newKey.textContent).toBe('')
+ f.device.value=device
+ await f.issue.onclick()
+ expect(f.result.textContent).toContain('agent-mail device pair --url https://example.org --tenant '+tenant)
+ expect(f.result.textContent).toContain('single')
+ await f.revoke.onclick()
+ expect(requests.filter(r=>r[1]).map(r=>r.slice(0,2))).toEqual([['policy','Bearer secret']])
+ for(const [path,,body] of requests)expect(path+body).not.toMatch(/private|secret|single/)
 })

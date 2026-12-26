@@ -127,6 +127,9 @@ fn config_preserves_existing_settings() {
     let saved = fs::read_to_string(&file).unwrap();
     assert!(saved.contains(before) && saved.contains("mcp_servers.session_mail"));
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+    assert!(cmd.output().unwrap().status.success());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+    cmd.env("AGENT_MAIL_DATA", root.path().join("different"));
     assert!(!cmd.output().unwrap().status.success());
     assert_eq!(fs::read_to_string(file).unwrap(), saved);
 }

@@ -1,6 +1,8 @@
-//! Interactive views use a read-only connection. Mutations run through the same CLI as scripts.
+//! Interactive views use a read-only connection. Writes use explicit, confirmed actions.
 mod i18n;
 mod model;
+mod register;
+mod status;
 mod view;
 use anyhow::{Context, Result, ensure};
 use crossterm::{
@@ -117,6 +119,8 @@ struct App {
     model: Model,
     lang: Messages,
     page: Page,
+    setup: status::Status,
+    registration: Option<register::Registration>,
     prompt: Option<Prompt>,
     input: String,
     preview: Option<bool>,
@@ -132,6 +136,8 @@ impl App {
             model: Model::new(db)?,
             lang,
             page: Page::Sessions,
+            setup: status::Status::default(),
+            registration: None,
             prompt: None,
             input: String::new(),
             preview: None,
@@ -143,6 +149,12 @@ impl App {
     }
     fn t(&self, id: &str) -> String {
         self.lang.t(id)
+    }
+    fn refresh(&mut self) -> Result<()> {
+        if self.page == Page::Setup {
+            self.setup = status::Status::inspect(&self.db);
+        }
+        self.model.refresh()
     }
     fn start(&mut self, op: Operation) {
         let (tx, rx) = mpsc::sync_channel(1);
@@ -212,7 +224,7 @@ impl App {
                         self.preview = Some(wake);
                         format!("{}\n{out}", self.t("preview"))
                     }
-                    Operation::Apply(_) => format!("{}\n{out}", self.t("applied")),
+                    Operation::Apply(_) => self.t("applied"),
                     Operation::Init => format!(
                         "{}  {}",
                         self.t("device-id"),
@@ -223,7 +235,7 @@ impl App {
                     Operation::Wake(..) => self.t("updated"),
                 },
             };
-            self.model.refresh()?;
+            self.refresh()?;
         }
         Ok(())
     }
@@ -232,6 +244,10 @@ impl App {
         self.input.clear();
     }
     fn put(&mut self, txt: &str) {
+        if let Some(reg) = &mut self.registration {
+            reg.paste(txt);
+            return;
+        }
         if matches!(
             self.prompt,
             Some(
@@ -313,6 +329,9 @@ impl App {
     }
     fn switch(&mut self, page: Page) {
         self.page = page;
+        if page == Page::Setup {
+            self.setup = status::Status::inspect(&self.db);
+        }
         self.preview = None;
         self.report.clear();
         self.report_scroll = 0;
@@ -335,6 +354,23 @@ impl App {
         if self.pending.is_some() {
             return Ok(false);
         }
+        if let Some(reg) = &mut self.registration {
+            match reg.key(key, &self.db, &self.lang) {
+                register::Outcome::Editing => (),
+                register::Outcome::Cancel => self.registration = None,
+                register::Outcome::Selected(id) => {
+                    self.registration = None;
+                    self.model.query.clear();
+                    self.model.refresh()?;
+                    if let Some(i) = self.model.boxes.iter().position(|m| m.id == id) {
+                        self.model.select(i)?;
+                    }
+                    self.report = self.t("registered");
+                    self.report_scroll = 0;
+                }
+            }
+            return Ok(false);
+        }
         if self.prompt.is_some() {
             self.edit(key.code)?;
             return Ok(false);
@@ -347,11 +383,22 @@ impl App {
         match code {
             Char('q') => return Ok(true),
             Char('l') => self.lang.zh = !self.lang.zh,
-            Char('r') => self.model.refresh()?,
+            Char('r') if current == Page::Sessions => {
+                self.registration = Some(register::Registration::new());
+            }
+            Char('r') | F(5) => {
+                if current == Page::Setup {
+                    self.preview = None;
+                    self.report.clear();
+                    self.report_scroll = 0;
+                }
+                self.refresh()?;
+            }
             Char(c @ '1'..='4') => self.switch(Page::from(c as usize - '1' as usize)),
             BackTab | Left => self.switch(Page::from(current as usize + 3)),
             Tab | Right => self.switch(Page::from(current as usize + 1)),
             Esc if !self.report.is_empty() => self.switch(current),
+            PageDown | PageUp if current == Page::Setup && self.report.is_empty() => {}
             PageDown | PageUp => {
                 let pos =
                     if !self.report.is_empty() || matches!(current, Page::Devices | Page::Setup) {
@@ -451,9 +498,10 @@ pub fn run(db: &Path, lang: Option<&str>) -> Result<()> {
         }
         if app.pending.is_none()
             && app.prompt.is_none()
+            && app.registration.is_none()
             && refreshed.elapsed() >= Duration::from_secs(3)
         {
-            if let Err(e) = app.model.refresh() {
+            if let Err(e) = app.refresh() {
                 app.report = format!("{}\n{e}", app.t("error"))
             }
             refreshed = Instant::now();

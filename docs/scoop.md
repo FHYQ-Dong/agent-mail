@@ -1,4 +1,4 @@
-# Agent Mail 0.3.0 安装与设备配对
+# Agent Mail 0.3.1 安装与设备配对
 
 ## 从 GitHub 安装
 
@@ -9,6 +9,12 @@ agent-mail tui
 ~~~
 
 后续使用 `scoop update agent-mail` 更新。也可以从 [Releases](https://github.com/FHYQ-Dong/agent-mail/releases) 下载对应平台的便携包并核对 SHA256。项目采用 [MIT 许可](../LICENSE)。
+
+## 从 0.3.0 切换
+
+0.3.1 使用自选用户名作为唯一租户 ID 和消息加密上下文。新版 Worker 使用独立的账户库和队列，旧凭据无法登录。仅用本地邮箱时不必清空数据。跨设备请重新注册，并在各端使用未绑定旧账户的数据目录。无须删除原始对话。
+
+如需保留旧数据，可以用 `agent-mail --data-dir <新目录> device pair` 建立新设备。TUI、MCP 与启动器应使用同一目录。切换前请关闭相关进程，备份旧数据和密钥。普通 Scoop 更新会保留 data 目录。
 
 ## Windows x64
 
@@ -30,9 +36,9 @@ Windows 发布构建优先使用 MSVC，静态链接 C 运行库。切换同一�
 在两个下载文件所在目录校验后解压到自己的可写目录。ARM64 请把下方的 x86_64 换成 arm64。Actions 使用 Ubuntu 24.04 原生构建，依赖 glibc、OpenSSL 3 等系统库。自行构建需 Rust、C 编译工具、pkg-config 和 OpenSSL 开发包，在仓库根目录执行 sh scripts/package-linux.sh。
 
 ~~~sh
-sha256sum -c agent-mail-0.3.0-linux-x86_64.tar.gz.sha256
+sha256sum -c agent-mail-0.3.1-linux-x86_64.tar.gz.sha256
 mkdir -p "$HOME/.local/opt/agent-mail"
-tar -xzf agent-mail-0.3.0-linux-x86_64.tar.gz -C "$HOME/.local/opt/agent-mail"
+tar -xzf agent-mail-0.3.1-linux-x86_64.tar.gz -C "$HOME/.local/opt/agent-mail"
 export PATH="$HOME/.local/opt/agent-mail:$PATH"
 agent-mail status
 agent-mail tui --lang en
@@ -43,7 +49,7 @@ agent-mail tui --lang en
 从同一版 Release 下载对应的 .tar.gz 与 .tar.gz.sha256。以下命令在原生终端中按 uname -m 选择 arm64 或 x86_64。用 Rosetta 启动的终端可能报告 x86_64。包内两个程序使用临时签名，未使用 Apple Developer ID 或公证。若本机安全策略不允许，核对源码后也可在装有 Rust 与 Xcode 命令行工具的 Mac 上运行 sh scripts/package-macos.sh 自行构建。
 
 ~~~sh
-file="agent-mail-0.3.0-macos-$(uname -m).tar.gz"
+file="agent-mail-0.3.1-macos-$(uname -m).tar.gz"
 shasum -a 256 -c "$file.sha256" &&
   mkdir -p "$HOME/.local/opt/agent-mail" &&
   tar -xzf "$file" -C "$HOME/.local/opt/agent-mail"
@@ -61,17 +67,17 @@ agent-mail setup codex
 agent-mail setup codex --apply
 ~~~
 
-第一行预览，第二行写入 MCP。重载后让各会话通过 register_session 注册标题。用 agent-mail sessions 查看邮箱。希望收到消息自动启动新一轮时按 [唤醒教程](rust-wake.md) 预览 agent-mail setup codex --wake、应用并单独授权。另见 [TUI 快捷键](tui.md) 和 [其他宿主](native-channel.md)。
+第一行预览，第二行写入 MCP。重载后运行 agent-mail tui，在邮箱页按 R 选择本机 Codex 会话，或让各会话通过 register_session 注册标题。用 agent-mail sessions 查看邮箱。希望收到消息自动启动新一轮时按 [唤醒教程](rust-wake.md) 预览 agent-mail setup codex --wake、应用并单独授权。另见 [TUI 快捷键](tui.md) 和 [其他宿主](native-channel.md)。
 
 ## 跨设备
 
 优先使用 [浏览器确认](onboarding.md)。以下保留手动兑换码方式。
 
-部署 [管理版 Worker](cloudflare-deploy.md)，先在网页创建租户。两端分别执行下列命令。用 init 输出的设备 ID 在网页签发一次性码，在 pair 提示时输入，替换示例地址和租户。
+部署 [管理版 Worker](cloudflare-deploy.md)，先在网页创建租户。两端分别执行下列命令。用 init 输出的设备 ID 在网页签发一次性码，在 pair 提示时输入，替换示例地址和用户名。手动配对时使用注册时的原始大小写。
 
 ~~~powershell
 agent-mail device init
-agent-mail device pair --url https://mail.example.com --tenant TENANT
+agent-mail device pair --url https://mail.example.com --tenant USERNAME
 agent-mail device publish
 ~~~
 

@@ -19,7 +19,7 @@ from worker.probe import serve
 
 
 def probe(root, exe):
-    tenant = "batch-test"
+    tenant = "批量同步.Test-1"
     db = root / "agent-mail.sqlite3"
     key = Path(str(db) + ".device")
     device = Device.generate()
@@ -30,7 +30,7 @@ def probe(root, exe):
     y = b.store.register("y", "Bob")["mailbox_id"]
     a.pair(x, b.card(y), b.card(y).fingerprint, "Bob")
     b.pair(y, a.card(x), a.card(x).fingerprint, "Alice")
-    tokens = {secrets.token_urlsafe(): {"tenant": tenant, "device": p.device} for p in [a, b]}
+    tokens = {f"amw_{secrets.token_urlsafe(32)}": {"tenant": tenant, "device": p.device} for p in [a, b]}
     ta, tb = tokens
     requests = []
     mode = ""

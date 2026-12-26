@@ -160,6 +160,14 @@ fn upgrade_preserves_proxy_comments_and_requires_explicit_opt_in() {
     );
     assert!(!root.join("data/agent-mail.sqlite3.wake.json").exists());
     let edited = fs::read_to_string(&settings).unwrap();
+    let repeated = cmd.output().unwrap();
+    assert!(
+        repeated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&repeated.stderr)
+    );
+    assert_eq!(fs::read_to_string(&settings).unwrap(), edited);
+    assert!(base.output().unwrap().status.success());
     assert!(
         edited.contains("// proxy")
             && edited.contains("agent-mail-codex")

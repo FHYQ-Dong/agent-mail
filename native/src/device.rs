@@ -71,12 +71,12 @@ pub enum Action {
         #[arg(long, conflicts_with = "watch")]
         retry_rejected: bool,
     },
-    /// Confirm in a browser, or pass --tenant for the old single-use code flow.
+    /// Confirm in a browser, or pass --tenant to redeem a one-time code.
     Pair {
         /// HTTPS relay origin. Without this option, choose a site interactively.
         #[arg(long)]
         url: Option<String>,
-        /// Redeem an existing one-time code via hidden input.
+        /// Enter the exact tenant ID, including its original capitalization.
         #[arg(long, requires = "url")]
         tenant: Option<String>,
         /// Display the confirmation URL without launching a browser.
@@ -238,6 +238,48 @@ pub fn run(db: &Path, action: Action) -> Result<()> {
     run_with_ui(db, action, None)
 }
 
+fn valid_tenant_id(s: &str) -> bool {
+    // Restrict the alphabet locally; the Worker owns Unicode normalization and
+    // authoritative Script=Han validation for each version of Unicode.
+    (3..=32).contains(&s.chars().count())
+        && s.chars().enumerate().all(|(i, c)| {
+            c.is_ascii_alphanumeric()
+                || (i > 0 && matches!(c, '.' | '_' | '-'))
+                || matches!(c as u32, 0x2e80..=0x2fdf | 0x3005 | 0x3007 | 0x3021..=0x3029
+                | 0x3038..=0x303b | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff
+                | 0x20000..=0x2fa1f | 0x30000..=0x3347f)
+        })
+}
+
+#[test]
+fn tenant_id_counts_characters_and_requires_an_alphanumeric_start() {
+    for id in [
+        "A.b",
+        "研发组",
+        "9号_客户-X",
+        "𠀀号用户",
+        "FHYQ-Dong",
+        &"汉".repeat(32),
+    ] {
+        assert!(valid_tenant_id(id));
+    }
+    for id in [
+        "",
+        "中文",
+        "_name",
+        ".name",
+        "-name",
+        "a/b",
+        "tab\tid",
+        " ID ",
+        "abc😀",
+        &"汉".repeat(33),
+        "web-1234567890abcdef1234567890abcdef",
+    ] {
+        assert!(!valid_tenant_id(id));
+    }
+}
+
 pub(crate) fn run_with_ui(db: &Path, action: Action, ui: Option<PairUi<'_>>) -> Result<()> {
     let key = side(db, ".device");
     let config = side(db, ".sync.device");
@@ -284,6 +326,7 @@ pub(crate) fn run_with_ui(db: &Path, action: Action, ui: Option<PairUi<'_>>) -> 
             let (tenant, code) = browser::request(&agent, &url, &device, no_browser, ui.as_ref())?;
             (tenant, Some(code))
         };
+        ensure!(valid_tenant_id(&tenant), "Invalid tenant ID");
         let conn = rusqlite::Connection::open(db)?;
         if conn.table_exists(None, "sync_owner")? {
             let matched: bool = conn.query_row(
@@ -293,13 +336,7 @@ pub(crate) fn run_with_ui(db: &Path, action: Action, ui: Option<PairUi<'_>>) -> 
             )?;
             ensure!(matched, "Database belongs to another device or tenant");
         }
-        ensure!(
-            tenant.starts_with("web-")
-                && tenant.len() == 36
-                && tenant[4..].bytes().all(|c| c.is_ascii_hexdigit()),
-            "Expected web tenant ID"
-        );
-        let token = format!("amw_{tenant}_{}", URL_SAFE_NO_PAD.encode(random::<32>()?));
+        let token = format!("amw_{}", URL_SAFE_NO_PAD.encode(random::<32>()?));
         let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
         let payload = json!({"key":normal(&key)?,"tenant":tenant,"url":url,"token":token});
         let salt = format!("Agent Mail sync v1\0{}", normal(db)?.to_lowercase());
