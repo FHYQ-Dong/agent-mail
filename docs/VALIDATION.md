@@ -2,7 +2,7 @@
 
 ## Rust 0.3.0 · 2026-12-26
 
-Windows MSVC 和 Linux x86_64 各通过 18 项 Rust release 测试。Python 回归 75 项，Bun 页面、队列和 DSH 共 18 项。同一 stdio MCP 中两个同名会话通过独立 thread ID 和邮箱 ID 离线通信。另见[调用链与断网复测](wake-cross.md)和[同步请求数](sync-optimization.md)。
+Windows MSVC 和 Linux x86_64 各通过 18 项 Rust release 测试。Python 回归 75 项，Bun 页面、队列和 DSH 共 19 项。同一 stdio MCP 中两个同名会话通过独立 thread ID 和邮箱 ID 离线通信。另见[调用链与断网复测](wake-cross.md)和[同步请求数](sync-optimization.md)。
 
 本地临时 Wrangler + Edge 完成自选密码注册、错误密码拒绝、刷新后登录、校验设备 ID 并批准 Rust CLI 登记。验证 8 次失败后的下一次登录返回 429。生产站点保持关闭自注册。
 

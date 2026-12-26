@@ -5,7 +5,7 @@
   "bin": "agent-mail.exe",
   "architecture": {
     "64bit": {
-      "hash": "08f1531f083aa2fe1bfca21cbfcb0ac82fe0a1e6004b265eb330bacfada4dfff",
+      "hash": "0d1eee6f8378aee8fa10d08c2d8be9795ac224fd12c88c03f55b54fc2bd2f4aa",
       "url": "https://github.com/FHYQ-Dong/agent-mail/releases/download/v0.3.0/agent-mail-0.3.0-windows-x64.zip"
     }
   },
