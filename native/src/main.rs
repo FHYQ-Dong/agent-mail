@@ -270,7 +270,10 @@ fn main() -> Result<()> {
         Action::Sync { pause: true, .. } => device::pause(&db, true),
         Action::Sync { resume: true, .. } => device::pause(&db, false),
         Action::Device {
-            command: command @ (device::Action::Status | device::Action::Rename { .. }),
+            command:
+                command @ (device::Action::Status
+                | device::Action::Discover
+                | device::Action::Rename { .. }),
         } => device::run(&db, command),
         Action::Status => {
             println!("Auto sync configured: {}", device::configured(&db));
@@ -315,7 +318,10 @@ fn main() -> Result<()> {
                     },
                 ),
                 Action::Device { command } => device::run(&db, command),
-                Action::Tui { lang } => tui::run(&db, lang.as_deref()),
+                Action::Tui { lang } => {
+                    let _sync = daemon::start(&db);
+                    tui::run(&db, lang.as_deref())
+                }
                 Action::Wake { command } => wake::manage(&db, &mut conn, command),
                 _ => bail!("Unknown action"),
             }

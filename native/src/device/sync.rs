@@ -1,4 +1,5 @@
 mod directory;
+pub(crate) mod peers;
 use super::*;
 use base64::engine::general_purpose::STANDARD as B64;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -355,7 +356,7 @@ impl Client<'_> {
         );
         Ok(())
     }
-    fn retry(&self, db: &mut Connection) -> Result<()> {
+    fn retry(&self, db: &mut Connection, peer: Option<&str>) -> Result<()> {
         let mut cursor = 0i64;
         let end: i64 = db.query_row(
             "SELECT coalesce(max(rowid),0) FROM sync_rejected",
@@ -364,8 +365,8 @@ impl Client<'_> {
         )?;
         loop {
             let batch = {
-                let mut q=db.prepare("SELECT rowid,sender,delivery,packet FROM sync_rejected WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT 32")?;
-                q.query_map(params![cursor,end],|r|Ok((r.get::<_,i64>(0)?,json!({"from":r.get::<_,String>(1)?,"id":r.get::<_,String>(2)?,"packet":r.get::<_,String>(3)?,"to":self.device}))))?.collect::<rusqlite::Result<Vec<_>>>()?
+                let mut q=db.prepare("SELECT rowid,sender,delivery,packet FROM sync_rejected WHERE rowid>? AND rowid<=? AND (?3 IS NULL OR sender=?3) ORDER BY rowid LIMIT 32")?;
+                q.query_map(params![cursor,end,peer],|r|Ok((r.get::<_,i64>(0)?,json!({"from":r.get::<_,String>(1)?,"id":r.get::<_,String>(2)?,"packet":r.get::<_,String>(3)?,"to":self.device}))))?.collect::<rusqlite::Result<Vec<_>>>()?
             };
             if batch.is_empty() {
                 break;
@@ -387,8 +388,10 @@ impl Client<'_> {
                 }
             }
         }
-        let left: i64 = db.query_row("SELECT count(*) FROM sync_rejected", [], |r| r.get(0))?;
-        println!("Remaining in quarantine: {left}");
+        if !self.quiet {
+            let left: i64 = db.query_row("SELECT count(*) FROM sync_rejected", [], |r| r.get(0))?;
+            println!("Remaining in quarantine: {left}");
+        }
         Ok(())
     }
     fn exchange(&self, db: &mut Connection) -> Result<bool> {
@@ -520,6 +523,10 @@ fn drive(
             ..
         } => {
             ensure!(
+                peer != device,
+                "This is your own device. Run link on the other device."
+            );
+            ensure!(
                 peer.len() == 32 && peer.bytes().all(|c| c.is_ascii_hexdigit()),
                 "Invalid device ID"
             );
@@ -648,7 +655,7 @@ fn drive(
                 legacy: std::cell::Cell::new(false),
             };
             if retry_rejected {
-                return client.retry(&mut db);
+                return client.retry(&mut db, None);
             }
             if !watch {
                 return client.exchange(&mut db).map(|_| ());

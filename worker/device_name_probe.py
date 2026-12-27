@@ -1,5 +1,6 @@
 """Exercise display names through real, isolated Worker routes and durable storage."""
 import argparse
+import base64
 import hashlib
 import secrets
 import tempfile
@@ -44,6 +45,22 @@ def run(root, wrangler):
             result = manage("members", tenant=tenant)
             return {d["device"]: d["name"] for d in result["devices"]}
 
+        def peers(key, target, expected):
+            res = api.get("/v1/devices", headers=auth(key))
+            assert expect(res, 200) == {**target, "devices": expected}
+            assert res.headers["cache-control"] == "no-store"
+
+        def publish(key, target):
+            card = {"tenant": target["tenant"], "box": "00000000-0000-0000-0000-000000000000"}
+            for field in ("signing", "encryption"):
+                card[field] = base64.b64encode(secrets.token_bytes(32)).decode()
+            path = "/v1/cards/" + target["device"]
+            assert expect(api.put(path, headers=auth(key), json=card), 200) == card
+
+        def invite(key, target, status=200, content=b""):
+            path = f"/v1/devices/{target}/request"
+            return expect(api.put(path, headers=auth(key), content=content), status)
+
         alice, bob = "测试者-A", "测试者-B"
         alice_key = manage("signup", operator, 201, username=alice)["owner"]
         bob_key = manage("signup", operator, 201, username=bob)["owner"]
@@ -61,6 +78,36 @@ def run(root, wrangler):
         assert me(b) == {**desktop, "name": "研发笔记本 💻"}
         assert me(c) == {**other, "name": ""}
         print("PASS enrolled devices, Unicode names, duplicates, owner session and device reads")
+
+        # Same display name in Alice's tenant, same device ID across tenants.
+        peer = {"name": "研发笔记本 💻", "published": False, "incoming": False, "outgoing": False}
+        peers(a, laptop, [dict(peer, device=second)])
+        peers(b, desktop, [dict(peer, device=first)])
+        peers(c, other, [])
+        for key in ("", alice_key, "amw_" + secrets.token_urlsafe(32)):
+            expect(api.get("/v1/devices", headers=auth(key)), 401)
+            invite(key, second, 401)
+        expect(api.post("/v1/devices", headers=auth(a)), 405)
+        expect(api.get(f"/v1/devices/{second}/request", headers=auth(a)), 405)
+        invite(a, second, 403)  # The requester must have a public card.
+        publish(a, laptop)
+        publish(c, other)
+        invite(a, first, 403)
+        invite(a, secrets.token_hex(16), 403)
+        invite(c, second, 403)
+        invite(a, second, 400, b"{}")
+        peers(a, laptop, [dict(peer, device=second)])
+        for _ in range(2):
+            assert invite(a, second) == {**laptop, "target": second}
+        peers(a, laptop, [dict(peer, device=second, outgoing=True)])
+        peers(b, desktop, [dict(peer, device=first, published=True, incoming=True)])
+        peers(c, other, [])
+        publish(b, desktop)
+        assert invite(b, first) == {**desktop, "target": first}
+        mutual = dict(peer, published=True, incoming=True, outgoing=True)
+        peers(a, laptop, [dict(mutual, device=second)])
+        peers(b, desktop, [dict(mutual, device=first)])
+        print("PASS private peer list, published cards, scoped, idempotent and bidirectional requests")
 
         manage("rename-device", status=401, **other, name="wrong")
         manage("rename-device", bob_key, 403, **laptop, name="wrong")
@@ -92,9 +139,16 @@ def run(root, wrangler):
         manage("revoke", **laptop)
         me(a, 401)
         rename(a, "wrong", 401)
+        expect(api.get("/v1/devices", headers=auth(a)), 401)
+        invite(a, second, 401)
+        invite(b, first, 403)
+        peers(b, desktop, [])
         assert members(alice) == {second: ""}
         fresh = enroll(alice_key, laptop)
         assert me(fresh) == {**laptop, "name": ""}
+        peers(b, desktop, [dict(peer, device=first, name="")])
+        peers(fresh, laptop, [dict(peer, device=second, published=True, name="")])
+        invite(fresh, second, 403)
         assert me(c) == {**other, "name": "Bob"}
         print("PASS revocation, re-enrollment and independent names for identical IDs in different tenants")
 

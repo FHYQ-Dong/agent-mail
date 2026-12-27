@@ -2,9 +2,9 @@
 
 让 Codex、Claude Code 和 DeepSeek Harness 的会话通过本机邮箱异步收发、回复和确认。Rust 客户端支持 Windows x64、Linux x86_64 / ARM64、macOS Apple Silicon / Intel。运行客户端无需 Python，本机使用不需要 Worker。
 
-## 0.3.2 设备名称和多客户端登记
+## 0.3.3 同租户设备发现与配对
 
-从 0.3.1 原地升级可保留账户、配对和数据。在网页设备列表或 TUI **3 → N** 设置名称。**3 → F5** 可验证当前设备凭据，邮箱授权连接数为 0 也可以已配对。**1 → R** 可登记 Codex、Claude Code、DeepSeek Harness 和其他固定绑定的 MCP 会话。详见[终端操作](docs/tui.md)和[安装与升级](docs/scoop.md)。
+从 0.3.2 原地升级保留账户、设备、授权和邮件。已有设备无需再配对。两端在同一租户登记后，按 **3 → D** 选择对方，核对同一组校验码并选择要共享的邮箱。在网页设备列表或 TUI **3 → N** 设置名称。**3 → F5** 可验证当前设备凭据，邮箱授权连接数为 0 也可以已配对。**1 → R** 可登记 Codex、Claude Code、DeepSeek Harness 和其他固定绑定的 MCP 会话。详见[终端操作](docs/tui.md)和[安装与升级](docs/scoop.md)。
 
 ## 从 GitHub 安装
 
@@ -28,9 +28,9 @@ agent-mail setup codex
 agent-mail setup codex --apply
 ~~~
 
-重载宿主，打开 TUI 按 **1 → R → 1** 搜索并登记本机 Codex 会话，也可让会话直接调用 register_session。按 **4** 检查 Codex 配置状态。需要空闲唤醒时按上面的唤醒文档配置启动器和白名单。设备配对后，有 MCP 或 Channel 客户端在线就会维护一条共享同步连接。全部退出后由中继暂存离线消息。仅与可信本机进程共享数据库，本地 SQLite 正文明文存储。
+重载宿主，打开 TUI 按 **1 → R → 1** 搜索并登记本机 Codex 会话，也可让会话直接调用 register_session。按 **4** 检查 Codex 配置状态。需要空闲唤醒时按上面的唤醒文档配置启动器和白名单。设备配对后，有 TUI、MCP 或 Channel 客户端运行就会维护一条共享同步连接。全部退出后由中继暂存离线消息。仅与可信本机进程共享数据库，本地 SQLite 正文明文存储。
 
-同一数据库的本地通信可以完全离线。跨设备时两端先运行 `agent-mail device pair`，确认自己的站点地址，再在浏览器里核对设备 ID 与校验码。默认示例站点不保证开放注册。登记后还需要相互核对公钥指纹，按需共享邮箱。
+同一数据库的本地通信可以完全离线。跨设备时两端先运行 `agent-mail device pair`，确认自己的站点地址，再在浏览器里核对设备 ID 与校验码。默认示例站点不保证开放注册。登记后通过 TUI 核对双端校验码，也可在 CLI 单独核对公钥指纹。
 
 [跨平台唤醒与本地测试](docs/wake-cross.md) · [同步请求合并](docs/sync-optimization.md)
 

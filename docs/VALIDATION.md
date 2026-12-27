@@ -1,5 +1,16 @@
 # Agent Mail 通信验证记录
 
+## 0.3.3 · 同租户发现和双端确认
+
+Windows MSVC 正式构建通过常规 Rust 测试和单独运行的双设备测试。另通过 Python 75 项和 Bun 22 项。TUI 回归覆盖 54×14 中英文布局、同名设备、共享范围、确认及重复按键。以下探针使用回环地址、临时 Worker、临时租户与独立的本地密钥，不需要正式站点凭据。$wr 为 Wrangler 的 bin/wrangler.js 绝对路径。
+
+~~~powershell
+uv run --locked python -m worker.device_name_probe --wrangler $wr
+uv run --locked python -m worker.pairing_probe --wrangler $wr --release
+~~~
+
+验证设备凭据隔离、请求幂等、撤销、双端校验码、错误校验码拒绝、已运行的同步器、隔离目录恢复、选择性共享以及消息和回复的关联。第二项探针单独运行 Cargo 默认跳过的 isolated_peer_roundtrip，不涉及真实模型唤醒。
+
 ## 0.3.2 · 设备名称与多客户端登记
 
 Windows MSVC 发布构建通过 37 项 Rust 测试，Python 75 项，Bun 22 项。使用临时数据目录在真实终端登记 Claude Code、DeepSeek Harness 和自定义 MCP 会话，再用三个固定绑定的 MCP 进程分别调用 register_session，返回的邮箱 UUID 与登记结果一致。未调用外部模型。Codex 搜索、多字节 ID、窄终端翻页、取消改名及中英文提示由 Rust 测试覆盖。

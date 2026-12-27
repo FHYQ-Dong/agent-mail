@@ -114,6 +114,20 @@ fn separate_processes_share_and_authorize() {
     );
 }
 #[test]
+fn discover_does_not_initialize_an_unenrolled_device() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("empty");
+    let output = Command::new(BIN)
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["device", "discover"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!data.exists());
+}
+
+#[test]
 fn config_preserves_existing_settings() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("config.toml");

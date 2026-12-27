@@ -72,6 +72,7 @@ export class MailAccounts extends DurableObject {
     this.sql('CREATE TABLE IF NOT EXISTS devices (tenant TEXT, device TEXT, digest TEXT UNIQUE, PRIMARY KEY(tenant,device))')
     this.sql('CREATE TABLE IF NOT EXISTS device_names (tenant TEXT, device TEXT, name TEXT NOT NULL, PRIMARY KEY(tenant,device))')
     this.sql('CREATE TABLE IF NOT EXISTS cards (tenant TEXT, device TEXT, card TEXT, PRIMARY KEY(tenant,device))')
+    this.sql('CREATE TABLE IF NOT EXISTS peer_requests (tenant TEXT, sender TEXT, target TEXT, expires INTEGER NOT NULL, PRIMARY KEY(tenant,sender,target))')
     this.sql('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, enabled INTEGER)')
   }
   authenticate(digest){
@@ -85,6 +86,30 @@ export class MailAccounts extends DurableObject {
     // No await between checking the credential and writing its own label.
     if(update)return saveDeviceName(this.sql,row.tenant,row.device,update.name)
     return {status:200,data:row}
+  }
+  // A request is only a short-lived UI hint. Both endpoints verify keys and grant access locally.
+  peers(digest,target){
+    const sql=this.sql
+    const [who]=sql('SELECT tenant,device FROM devices WHERE digest=?',digest)
+    if(!who)return {status:401,data:{error:'unauthorized'}}
+    const {tenant,device}=who
+    const now=Date.now()
+    if(target){
+      if(!id.test(target)||target===device||
+         !sql('SELECT 1 FROM devices WHERE tenant=? AND device=?',tenant,target).length||
+         !sql('SELECT 1 FROM cards WHERE tenant=? AND device=?',tenant,device).length)return deny
+      // At most one row per ordered pair of enrolled devices. Retries do not extend a live request.
+      sql('DELETE FROM peer_requests WHERE tenant=? AND expires<=?',tenant,now)
+      sql('INSERT OR IGNORE INTO peer_requests VALUES(?,?,?,?)',tenant,device,target,now+300000)
+      return {status:200,data:{tenant,device,target}}
+    }
+    const devices=sql(`SELECT d.device,COALESCE(n.name,'') AS name,c.device IS NOT NULL AS published,
+      EXISTS(SELECT 1 FROM peer_requests WHERE tenant=d.tenant AND sender=d.device AND target=? AND expires>?) AS incoming,
+      EXISTS(SELECT 1 FROM peer_requests WHERE tenant=d.tenant AND sender=? AND target=d.device AND expires>?) AS outgoing
+      FROM devices d LEFT JOIN device_names n USING(tenant,device) LEFT JOIN cards c USING(tenant,device)
+      WHERE d.tenant=? AND d.device<>? ORDER BY d.device`,device,now,device,now,tenant,device)
+      .map(d=>({device:d.device,name:d.name,published:!!d.published,incoming:!!d.incoming,outgoing:!!d.outgoing}))
+    return {status:200,data:{tenant,device,devices}}
   }
   card(tenant,digest,device,card){
     const who=this.authenticate(digest)
@@ -210,6 +235,7 @@ export class MailAccounts extends DurableObject {
         return saveDeviceName(sql,tenant,device,body.name)
       }
       if(action==='revoke'){
+        sql('DELETE FROM peer_requests WHERE tenant=? AND (sender=? OR target=?)',tenant,device,device)
         sql('DELETE FROM device_names WHERE tenant=? AND device=?',tenant,device)
         sql('DELETE FROM cards WHERE tenant=? AND device=?',tenant,device)
         sql('DELETE FROM codes WHERE tenant=? AND device=?',tenant,device)
@@ -279,6 +305,13 @@ export default {
       }
       if(!bearer||!/^amw_[\w-]{43}$/.test(bearer))return reply(401,{error:'unauthorized'})
       const digest=await hash(bearer)
+      const requestTarget=/^\/v1\/devices\/([a-f0-9]{32})\/request$/.exec(url.pathname)?.[1]
+      if(url.pathname==='/v1/devices'||requestTarget){
+        if(req.method!==(requestTarget?'PUT':'GET'))return reply(405,deny.data)
+        if(req.body&&req.headers.get('Content-Length')!=='0')return reply(400,{error:'expected empty body'})
+        const result=await accounts.peers(digest,requestTarget)
+        return reply(result.status,result.data)
+      }
       if(url.pathname==='/v1/me'){
         let update=null
         if(req.method==='PUT'){

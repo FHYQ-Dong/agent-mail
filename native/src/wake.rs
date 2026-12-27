@@ -15,6 +15,7 @@ use uuid::Uuid;
 pub(crate) const SETTING: &str = "chatgpt.cliExecutable";
 pub(crate) const LAUNCHER: &str = "agent-mail-launcher.json";
 #[derive(Args)]
+#[group(id = "WakeSetup")]
 pub struct Setup {
     /// Enable agent messages and wire the VS Code stdio launcher (still requires per-session allow)
     #[arg(long)]

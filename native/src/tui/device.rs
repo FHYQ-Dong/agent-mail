@@ -21,6 +21,15 @@ impl Default for DevicePage {
 }
 
 impl DevicePage {
+    pub fn blocked(&self) -> Option<&'static str> {
+        match &self.local {
+            Local::Paired(owner) if owner.paused => Some("pair-resume"),
+            Local::Paired(_) => None,
+            Local::Invalid => Some("device-invalid"),
+            Local::Key(_) | Local::New => Some("enroll-hint"),
+        }
+    }
+
     pub fn refresh(&mut self, path: &Path) {
         let local = profile::inspect(path);
         if self.saving || (self.local == local && self.pending.is_some()) {

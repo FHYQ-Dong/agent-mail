@@ -13,6 +13,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+pub(crate) use sync::peers;
 #[cfg(windows)]
 use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
 
@@ -24,6 +25,8 @@ pub enum Action {
     Init,
     /// Publish only this device's public card for its enrolled tenant
     Publish,
+    /// List other enrolled devices on this tenant without publishing or granting access
+    Discover,
     /// Fetch and pin a device card using a separately verified fingerprint
     Link {
         device: String,
@@ -313,6 +316,19 @@ fn identity(raw: &[u8]) -> Result<String> {
 pub(crate) fn run_with_ui(db: &Path, action: Action, ui: Option<PairUi<'_>>) -> Result<()> {
     match action {
         Action::Status => return profile::print(db, None),
+        Action::Discover => {
+            let devices: Vec<_> = peers::discover(db)?
+                .into_iter()
+                .map(|p| {
+                    json!({
+                        "device":p.id,"name":p.name,"published":p.published,"trusted":p.trusted,
+                        "incoming":p.incoming,"outgoing":p.outgoing
+                    })
+                })
+                .collect();
+            println!("{}", json!({"devices":devices}));
+            return Ok(());
+        }
         Action::Rename { name } => return profile::print(db, Some(&name)),
         _ => (),
     }

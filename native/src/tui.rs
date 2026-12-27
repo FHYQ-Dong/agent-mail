@@ -2,6 +2,7 @@
 mod device;
 mod i18n;
 mod model;
+mod pairing;
 mod register;
 mod status;
 mod view;
@@ -124,6 +125,7 @@ struct App {
     page: Page,
     setup: status::Status,
     devices: device::DevicePage,
+    pairing: Option<pairing::Pairing>,
     registration: Option<register::Registration>,
     prompt: Option<Prompt>,
     input: String,
@@ -142,6 +144,7 @@ impl App {
             page: Page::Sessions,
             setup: status::Status::default(),
             devices: device::DevicePage::default(),
+            pairing: None,
             registration: None,
             prompt: None,
             input: String::new(),
@@ -200,6 +203,9 @@ impl App {
         });
     }
     fn finish(&mut self) -> Result<()> {
+        if let Some(pairing) = &mut self.pairing {
+            pairing.poll();
+        }
         if self.devices.poll() {
             self.report = self.t("device-saved");
         }
@@ -226,6 +232,13 @@ impl App {
             self.pending = None;
             self.approval = None;
             self.report = match res {
+                Err(e)
+                    if matches!(op, Operation::Sync)
+                        && e.to_string()
+                            .contains("Another Agent Mail sync process owns this database") =>
+                {
+                    self.t("sync-running")
+                }
                 Err(e) => format!("{}\n{e}", self.t("error")),
                 Ok(out) => match op {
                     Operation::Preview(wake) => {
@@ -374,6 +387,14 @@ impl App {
             return Ok(false);
         }
         let interrupt = key.code == Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
+        if let Some(pairing) = &mut self.pairing {
+            if pairing.key(key, &self.db, &mut self.lang) {
+                self.pairing = None;
+                self.switch(Page::Devices);
+                self.refresh()?;
+            }
+            return Ok(false);
+        }
         if let Some(approval) = &self.approval {
             if key.code == Esc || interrupt {
                 approval.cancel.store(true, Ordering::Relaxed);
@@ -495,6 +516,15 @@ impl App {
                         self.report = self.t("wake-error")
                     }
                 }
+                (Page::Devices, Char('d')) if key.kind == KeyEventKind::Press => {
+                    self.report_scroll = 0;
+                    if let Some(reason) = self.devices.blocked() {
+                        self.report = self.t(reason);
+                    } else {
+                        self.report.clear();
+                        self.pairing = Some(pairing::Pairing::start(&self.db));
+                    }
+                }
                 (Page::Devices, Char('i')) => self.start(Operation::Init),
                 (Page::Devices, Char('n')) => {
                     self.report_scroll = 0;
@@ -553,6 +583,7 @@ pub fn run(db: &Path, lang: Option<&str>) -> Result<()> {
         if app.pending.is_none()
             && app.prompt.is_none()
             && app.registration.is_none()
+            && app.pairing.is_none()
             && refreshed.elapsed() >= Duration::from_secs(3)
         {
             if let Err(e) = app.refresh() {

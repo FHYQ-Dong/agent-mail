@@ -62,6 +62,10 @@ pub(super) fn render(f: &mut Frame, a: &App) {
         reg.render(f, &a.lang);
         return;
     }
+    if let Some(pairing) = &a.pairing {
+        pairing.render(f, &a.lang);
+        return;
+    }
     let [head, tabs, body, hint, keys] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -250,6 +254,8 @@ pub(super) fn render(f: &mut Frame, a: &App) {
             );
             if a.devices.edit().is_some() {
                 "device-paired-help"
+            } else if a.devices.blocked().is_none() {
+                "device-discover-help"
             } else {
                 "device-help"
             }

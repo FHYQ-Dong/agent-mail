@@ -24,6 +24,18 @@ agent-mail --data-dir 'D:\Private\Mail' tui
 | 3 设备 | F5、N | F5 只验证设备身份并更新名称。凭据验证通过后按 N 编辑名称，Ctrl+U 清空，Enter 预览，Y 保存，Esc 取消 |
 | 4 Codex | M 或 W，然后 A、Y | 查看 MCP、功能开关、启动器、VS Code 路径和已授权数量。M 预览 MCP，W 预览 MCP 与空闲唤醒。Esc 返回状态页，按 A 再按 Y 才会写入，随后重载 Codex |
 
+## 在两台设备间配对
+
+两边都用 **3 → B** 登记同一租户，并用 **1 → R** 登记本机要共享的会话。已有账户和邮箱可以直接用。**3 → N** 可以改设备显示名。设备允许重名，选择时也要看 ID。
+
+1. 两端打开 **3 → D**。用 ↑↓ 选择对方，按 Enter 发布本机公钥卡并发送五分钟内有效的配对请求。列表不代表设备实时在线。请求本身不授予任何邮箱权限。
+2. 若第一台提示等待公钥，在另一台也选择对端并按 Enter，再回第一台按 **F5 → Enter**。过期后需要重新发起。
+3. 在两台机器上核对设备身份和八组校验码。全部相同才在两端按 **M**。不一致按 Esc 退出。退出不写入共享授权，已发布的公钥和已发送的提示可能仍可见。
+4. **空格** 切换指定邮箱，**T** 切换到标签选择。标签只选择此刻匹配的邮箱。**A** 选择全部现有和未来的本机邮箱，再按 A 取消全选。新设备默认不选。修改已有授权时预选原范围。
+5. 按 **Enter** 预览，**Backspace** 修改，**Y** 保存本机对所选设备的授权，替换原来的设备共享范围。对方也要在其设备上确认。已有的独立邮箱授权仍需单独管理。
+
+两端 TUI 保持打开，回到邮箱页等待刷新。TUI、MCP、Channel 在同一数据目录中共用一个同步器。配对后会重试这台设备在授权前发来的隔离数据。已暂停同步的设备需先恢复。S 遇到已有同步器会显示提示。仅打开 TUI 能同步邮件，自动执行还需要接收端的宿主及唤醒授权。只想检查设备可运行 `agent-mail device discover`，不会发布公钥或授予信任。
+
 ## 登记不同客户端的会话
 
 | 操作 | 客户端 | 填写内容 |
@@ -52,5 +64,6 @@ Run `agent-mail tui --lang en` in an interactive terminal. An explicit language 
 - **1 Mailboxes**. Press **R** and choose **1** Codex, **2** Claude Code, **3** DeepSeek Harness, or **4** another MCP host. Search Codex by title or UUID. Other hosts use their actual session ID and, for a custom MCP binding, the harness name. Review and confirm with **Enter**. Registration keeps existing metadata and does not start the host. Press **W**, then **A** or **D**, then **Y** to allow or deny wake for the selected local Codex mailbox.
 - **2 History**. Inspect up to 100 recent messages without fetching or acknowledging them. Page Up and Page Down scroll the body. Timestamps use UTC.
 - **3 Device**. Press **I** for the device ID, **B** to pair in a browser, **P** to redeem a one-time code, or **S** to sync. **F5** verifies credentials without fetching mail. Press **N** to rename this device on the relay, **Enter** to review and **Y** to save. Empty names clear the label. Enrollment and peer trust are separate steps.
+- **3 → D Discover devices**. On each enrolled device, select the other and press Enter to publish the local public card and send a five-minute request. If waiting, use F5 then Enter after the other device publishes. Compare all eight groups on both screens before pressing M on each. Use Space for mailboxes, T for current tag matches, A for all current and future mailboxes. Enter previews, Backspace edits, Y replaces this device’s sharing scope. Esc cancels before saving. Leave both TUIs open to sync. Automatic wake requires a connected host and separate permission.
 - **4 Codex**. Press **M** to preview MCP configuration or **W** to include idle wake. **A** followed by **Y** applies the settings. Reload Codex after saving and separately authorize each mailbox. Automatic turns can use model quota.
 - **Tab** changes pages. **F5** refreshes. **Esc** cancels a prompt or returns to Codex configuration status. **Q** exits. Commands and diagnostic output may retain their original language.

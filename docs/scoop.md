@@ -1,4 +1,4 @@
-# Agent Mail 0.3.2 安装与设备配对
+# Agent Mail 0.3.3 安装与设备配对
 
 ## 从 GitHub 安装
 
@@ -9,6 +9,10 @@ agent-mail tui
 ~~~
 
 后续使用 `scoop update agent-mail` 更新。也可以从 [Releases](https://github.com/FHYQ-Dong/agent-mail/releases) 下载对应平台的便携包并核对 SHA256。项目采用 [MIT 许可](../LICENSE)。
+
+## 从 0.3.2 更新
+
+运行 `scoop update agent-mail`，重开 TUI 并重新加载使用 MCP 的宿主。已有设备和邮箱授权无需重新登记。进入 **3 → D** 可以查看同租户的其他设备，或通过 [双端校验码](tui.md#在两台设备间配对) 设置共享范围。设备列表需要更新后的 Worker，旧版 Worker 仍可手动交换指纹。
 
 ## 从 0.3.1 更新
 
@@ -47,9 +51,9 @@ Windows 发布构建优先使用 MSVC，静态链接 C 运行库。切换同一�
 在两个下载文件所在目录校验后解压到自己的可写目录。ARM64 请把下方的 x86_64 换成 arm64。Actions 使用 Ubuntu 24.04 原生构建，依赖 glibc、OpenSSL 3 等系统库。自行构建需 Rust、C 编译工具、pkg-config 和 OpenSSL 开发包，在仓库根目录执行 sh scripts/package-linux.sh。
 
 ~~~sh
-sha256sum -c agent-mail-0.3.2-linux-x86_64.tar.gz.sha256
+sha256sum -c agent-mail-0.3.3-linux-x86_64.tar.gz.sha256
 mkdir -p "$HOME/.local/opt/agent-mail"
-tar -xzf agent-mail-0.3.2-linux-x86_64.tar.gz -C "$HOME/.local/opt/agent-mail"
+tar -xzf agent-mail-0.3.3-linux-x86_64.tar.gz -C "$HOME/.local/opt/agent-mail"
 export PATH="$HOME/.local/opt/agent-mail:$PATH"
 agent-mail status
 agent-mail tui --lang en
@@ -60,7 +64,7 @@ agent-mail tui --lang en
 从同一版 Release 下载对应的 .tar.gz 与 .tar.gz.sha256。以下命令在原生终端中按 uname -m 选择 arm64 或 x86_64。用 Rosetta 启动的终端可能报告 x86_64。包内两个程序使用临时签名，未使用 Apple Developer ID 或公证。若本机安全策略不允许，核对源码后也可在装有 Rust 与 Xcode 命令行工具的 Mac 上运行 sh scripts/package-macos.sh 自行构建。
 
 ~~~sh
-file="agent-mail-0.3.2-macos-$(uname -m).tar.gz"
+file="agent-mail-0.3.3-macos-$(uname -m).tar.gz"
 shasum -a 256 -c "$file.sha256" &&
   mkdir -p "$HOME/.local/opt/agent-mail" &&
   tar -xzf "$file" -C "$HOME/.local/opt/agent-mail"

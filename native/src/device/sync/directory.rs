@@ -293,6 +293,19 @@ pub(super) fn manage(
             ensure!(all == chosen.is_empty(), "Choose a sharing scope");
             let scope = if all { json!("*") } else { json!(chosen) };
             entries(db, &scope)?;
+            let pinned: Option<String> = db
+                .query_row(
+                    "SELECT card FROM sync_devices WHERE device=?",
+                    [&peer],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(saved) = pinned {
+                ensure!(
+                    serde_json::from_str::<Value>(&saved)? == card,
+                    "Device card has changed"
+                );
+            }
             db.execute("INSERT INTO sync_devices(device,card,policy,enabled) VALUES(?,?,?,1) ON CONFLICT(device) DO UPDATE SET policy=excluded.policy,enabled=1,digest=NULL",params![peer,card.to_string(),scope.to_string()])?;
             pending(db, raw, tenant, me)?;
         }
