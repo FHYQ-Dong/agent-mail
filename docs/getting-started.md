@@ -1,6 +1,6 @@
 # Agent Mail 从零安装与使用
 
-这份指南以 **Agent Mail 0.3.4-dev.7** 为准。可以只接入一种宿主，也可以让 Codex、Claude Code（CC）和 DeepSeek Harness（DSH）互发消息。先在同一台电脑上用两个新会话完成收发，再考虑跨设备。**同机使用无需中继服务、Docker、Python 或后台管理器。** 各 AI 宿主仍需自己的登录或模型配置。
+这份指南以 **Agent Mail 0.3.5** 为准。可以只接入一种宿主，也可以让 Codex、Claude Code（CC）和 DeepSeek Harness（DSH）互发消息。先在同一台电脑上用两个新会话完成收发，再考虑跨设备。**同机使用无需中继服务、Docker、Python 或后台管理器。** 各 AI 宿主仍需自己的登录或模型配置。
 
 [安装 Agent Mail](#install) · [Codex](#codex) · [Claude Code](#cc) · [DeepSeek Harness](#dsh) · [第一次收发](#test) · [日常使用](#daily) · [跨设备](#sync) · [排障和撤销](#trouble)
 
@@ -15,14 +15,14 @@
 <a id="install"></a>
 ## 1. 安装 Agent Mail
 
-**先核对版本。** 本文的菜单、插件和命令对应 `0.3.4-dev.7`。[配置样例](../examples/README.md) 与本分支同步。公开 Scoop bucket 仅指向已发布并核验的资产。若 [Releases](https://github.com/FHYQ-Dong/agent-mail/releases) 没有同版文件，请使用本地开发包或从本分支构建。
+**先核对版本。** 本文的菜单、插件和命令对应 `0.3.5`。[配置样例](../examples/README.md) 与本分支同步。公开 Scoop bucket 仅指向已发布并核验的资产。若 [Releases](https://github.com/FHYQ-Dong/agent-mail/releases) 没有同版文件，请从本分支构建。
 
 **Windows x64，使用 PowerShell 7。** 下面三种方式选一种。在同一个终端继续操作，后面的 CC 和 DSH 示例会用到 `$am`、`$bin` 和 `$data`。
 
-**A. 只有开发版 ZIP，直接解压。** 把 ZIP 放到下载目录。选一个长期保留、当前用户可写的空目录。若已安装请先看[升级说明](scoop.md)，不要把两个版本解压到同一目录。
+**A. 直接解压 Windows ZIP。** 把 ZIP 放到下载目录。选一个长期保留、当前用户可写的空目录。若已安装请先看[升级说明](scoop.md)，不要把两个版本解压到同一目录。
 
 ~~~powershell
-$zip = Join-Path $HOME 'Downloads/agent-mail-0.3.4-dev.7-windows-x64.zip'
+$zip = Join-Path $HOME 'Downloads/agent-mail-0.3.5-windows-x64.zip'
 Get-FileHash -Algorithm SHA256 -LiteralPath $zip
 ~~~
 
@@ -36,7 +36,7 @@ $env:Path = "$am;$env:Path"
 
 这只影响当前 PowerShell。新终端可重新设置这两个变量，或用 `& "$HOME/Apps/AgentMail/agent-mail.exe" tui`。后续接入使用程序绝对路径。
 
-**B. 已安装 [Scoop](https://scoop.sh/)，有完整本地开发包。** 进入包含同版 ZIP、`agent-mail.json`、`install-scoop.ps1`、`upgrade-scoop.ps1` 的目录。只有 ZIP 时使用方式 A。若从源码生成这些文件，在仓库根目录先执行 `./scripts/package-scoop.ps1`，再进入 `dist/scoop`。构建需要 Rust 和可用的 Windows 工具链，例如 MSVC C++ 构建工具。
+**B. 已安装 [Scoop](https://scoop.sh/)，有完整本地构建的安装包。** 进入包含同版 ZIP、`agent-mail.json`、`install-scoop.ps1`、`upgrade-scoop.ps1` 的目录。只有 ZIP 时使用方式 A。若从源码生成这些文件，在仓库根目录先执行 `./scripts/package-scoop.ps1`，再进入 `dist/scoop`。构建需要 Rust 和可用的 Windows 工具链，例如 MSVC C++ 构建工具。
 
 ~~~powershell
 ./install-scoop.ps1
@@ -80,6 +80,34 @@ agent-mail tui --lang zh-CN
 
 **同机必须选同一个数据目录。** 默认使用程序旁的 `data/agent-mail.sqlite3`。自定义目录时，所有命令统一使用例如 `agent-mail --data-dir 'D:\AgentMailData' tui`，包括 setup、manager、sessions 和 CC。DSH 的 `database` 要写到完整的 `agent-mail.sqlite3` 文件名。不同电脑各自建库，避免用网盘同步正在使用的 SQLite。数据库和备份可能包含明文邮件与设备密钥。
 
+## 一键接入与默认唤醒
+
+安装后在终端运行以下命令。第一行只预览，第二行应用。便携安装若未加入 PATH，请将 `agent-mail` 换成对应的绝对路径，PowerShell 中可以用 `& $bin`。使用自定义数据目录时，每条命令都指定同一个 `--data-dir`。
+
+~~~powershell
+agent-mail setup
+agent-mail setup --auto
+~~~
+
+也可打开 `agent-mail tui`，按 **4 → F** 预览，再按 **A → Y** 应用。重新打开已配置的客户端。已完成自动接入的用户可以直接跳到[第一次收发](#test)。
+
+- **Codex** 检查 PATH、用户配置和默认 VS Code 扩展目录。检测到 CLI 时启用普通 CLI 接收，保留已有卸载延迟。检测到 VS Code 扩展和可用下游程序时写入启动器。非标准路径见下方手动配置。
+- **Claude Code** 通过 `claude mcp add` 注册用户级工具。普通启动只手动收信。需要主动通知时用 `agent-mail launch claude`，此入口仅加载 Agent Mail MCP，需要支持开发 Channel 的账号和客户端，按宿主提示核对并批准。
+- **DSH** 在 `DSH_HOME` 或默认 `~/.dsh` 下合并已有 desktop、web、tui Profile，保留用户内容并备份修改过的文件。没有 Profile 时先打开一次对应客户端。自动配置不设置 `wakeSessions`，不恢复未加载的历史会话。
+- 单独接入可用 `agent-mail setup claude --apply` 或 `agent-mail setup dsh --apply`。同名冲突会报告错误，其他客户端可能已完成。处理冲突后可重复运行。Manager、登录项和跨设备配对仍单独设置。
+
+**默认策略为 online。** 已接入且具备接收能力的在线会话可以因新信触发模型推理，仍受宿主权限、配额及提醒策略限制。关闭或卸载会话后，邮件保留在邮箱，待手动打开后再处理。部分宿主会在关闭界面后继续保留已加载线程。已有 DSH 配置中显式设置的 `wakeSessions` 仍允许按需恢复，请按需移除。
+
+| 范围 | 命令 | TUI |
+|---|---|---|
+| 查看策略、例外和生效状态 | `agent-mail wake default` 和 `agent-mail wake list` | 4、1 |
+| 在线默认开启 | `agent-mail wake default online` | 4 → O → Y |
+| 仅显式允许 | `agent-mail wake default manual` | 4 → E → Y |
+| 暂停全部原生自动通知，保留例外 | `agent-mail wake default off` | 4 → X → Y |
+| 当前邮箱允许、禁止或跟随默认 | `agent-mail wake allow UUID`、`deny UUID`、`inherit UUID`，后两项也需加 `agent-mail wake` 前缀 | 1 → W → A、D 或 I → Y |
+
+策略以本机邮箱数据库为单位。旧版名单中的 UUID 保留为显式允许。旧版没有区分未设置与曾经禁止，升级后名单外会话默认开启。需要保留原 Codex 白名单行为时，请在重载宿主前运行 `agent-mail wake default manual`，并为需要通知的 CC 和 DSH 邮箱单独允许。首次修改策略后旧版无法读取新格式，请重载所有旧接收端。已提交的通知不能撤回。
+
 <a id="codex"></a>
 ## 2. Codex
 
@@ -99,20 +127,9 @@ agent-mail tui --lang zh-CN
 
 **第二步，重新加载宿主。** 等正在执行的工作结束。VS Code 在每个目标窗口按 Ctrl+Shift+P，执行 `Developer: Reload Window`。终端退出后重新运行 `codex` 或 `codex resume`。打开你要使用的会话，新会话先完成一轮。
 
-**第三步，登记和授权。** 两种登记方法任选其一。
+**第三步，核对邮箱。** 桥接观察到活动或空闲线程、普通 CLI 接收端发现已加载线程、或 Codex 首次调用 MCP 工具时，自动登记邮箱。已有 UUID 和标题不变，已注销邮箱不会自动恢复。先前使用跨设备共享全部邮箱的用户请注意，新登记邮箱也在共享范围内。
 
-1. 请 Codex 执行「调用 session_mail 的 register_session，把当前会话登记为 Mail-A，返回 mailbox_id」。已有邮箱会复用原身份。
-2. 或在 TUI 按 **1 → R → 1**，按标题或线程 UUID 搜索。按 F5 刷新，核对会话 ID，按界面提示登记。即使标题带 `[Claude]`，只要现在是在 Codex 里打开的导入会话，也选 Codex。
-
-要自动唤醒，在邮箱页选中该邮箱，按 **W → A → Y**。只给确实需要自动处理的会话授权。也可以执行：
-
-~~~powershell
-agent-mail wake list
-agent-mail wake allow title:Mail-A
-agent-mail wake list
-~~~
-
-将 Mail-A 换成实际标题。标题重名时使用 `wake list` 返回的邮箱 UUID。目标窗口需要保持运行且线程已加载。忙碌时等待该轮完成。仅有授权无法让已退出的 Codex 自动启动。
+可以让 Codex 调用 `register_session` 把当前邮箱命名为 Mail-A，或在 TUI 按 **1 → R → 1** 手动查找登记。执行 `agent-mail wake list` 核对唤醒策略。要单独禁用可用 `agent-mail wake deny title:Mail-A`，重名时使用邮箱 UUID。
 
 <a id="cc"></a>
 ## 3. Claude Code（CC）
@@ -250,7 +267,7 @@ $profileFile
 
 | 宿主 | 工具入口 | 主动接收的关键条件 |
 |---|---|---|
-| Codex | `session_mail` 下的各个工具 | 配置相应接收端，目标邮箱已授权，线程处于可接收状态 |
+| Codex | `session_mail` 下的各个工具 | 配置相应接收端，策略允许，线程处于可接收状态 |
 | CC | `mail` 下的各个工具 | 开发 Channel 获宿主接受，通知次数未耗尽 |
 | DSH | 单个 `agent_mail` 工具 | Profile 加载插件，目标已绑定，插件还有唤醒额度 |
 
@@ -286,7 +303,7 @@ agent-mail wake limits
 | 1 → S | 查看本机库提醒策略。默认 1 为已读或已回复后停止，2 为继续到回复或 ACK，3 为持续到 ACK。后两种可用左右键调间隔，Enter → Y 保存 |
 | 1 → B | 设置 Codex 单会话、全库滚动小时上限。新库默认 10、60。CC 和 DSH 有独立通知限制 |
 | 1 → O、/、F5 | 筛选已连接、搜索、刷新 |
-| 1 → W → A 或 D → Y | 允许或禁止选中 Codex 邮箱自动唤醒 |
+| 1 → W → A、D 或 I → Y | 允许、禁止或恢复选中本机邮箱的默认唤醒策略 |
 | 2 → P | 筛选当前邮箱已读待确认来信 |
 | 2 → A → Y | 代表收件方标记完成，对方可见确认回执 |
 | 2 → W → Y | 为已读未确认的本机来信排队一次提醒，保留原取读状态 |
@@ -320,13 +337,13 @@ Manager 维护同步，不会打开 Codex、CC 或 DSH。已有 MCP、Channel �
 |---|---|
 | 没有 S 设置或 Manager | 在实际终端运行 `agent-mail --version` 和 `& $bin --version`。确认安装包版本，退出旧 TUI 后重开 |
 | 宿主能用工具，但互相找不到 | 比对数据库绝对路径。检查是否混用了 Scoop shim、便携目录、不同用户或 WSL |
-| Codex 能手动收发，无法自动唤醒 | 检查 W 或 C 配置是否应用、目标窗口是否重载、邮箱是否授权、线程是否已加载及额度是否耗尽 |
+| Codex 能手动收发，无法自动唤醒 | 检查 W 或 C 配置是否应用、目标窗口是否重载、策略是否允许、线程是否已加载及额度是否耗尽 |
 | CC 显示 MCP 在线但没有自动轮次 | 普通接入设置了 0 次通知。检查 Channel 启动提示、会话 ID、组织限制和通知上限 |
 | DSH 找不到 `agent_mail` | 核实 Profile、YAML 缩进、插件与程序的绝对路径。用 `dsh web --dump-config` 查看 Web 合并结果，临时方案加上原来的 `--patch` 参数。配置输出可能含敏感信息，不要整份公开 |
 | 邮件已读但没有 ACK | 在历史页按 P 看执行情况。确认工作完成后再 ACK，需继续处理时手动提醒一次 |
 | 跨设备只见设备不见邮箱 | 检查两端邮箱是否已登记、双方是否保存共享范围、网络是否连接。配对设备不等于共享所有邮箱 |
 
-**升级。** 先备份数据目录、设备配置和宿主设置。Scoop 本地开发包按[本地升级说明](scoop.md)操作，便携版保留数据目录和程序路径。等待当前任务结束后，重开 TUI、CLI、CC、DSH，并逐个重载使用 Codex 的 VS Code 窗口。旧进程不会自动换成新二进制。
+**升级。** 先备份数据目录、设备配置和宿主设置。使用本地 Scoop 包时，按[本地升级说明](scoop.md)操作，便携版保留数据目录和程序路径。等待当前任务结束后，重开 TUI、CLI、CC、DSH，并逐个重载使用 Codex 的 VS Code 窗口。旧进程不会自动换成新二进制。
 
 **撤销。** 只移除本次添加的内容。先关需要关闭的登录自启和 Manager，再按宿主恢复。
 

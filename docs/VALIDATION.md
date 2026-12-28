@@ -1,5 +1,19 @@
 # Agent Mail 通信验证记录
 
+## 0.3.5 · 版本与安装包
+
+Windows x64 静态 CRT 构建的 `agent-mail --version` 和 Python 安装包元数据均为 `0.3.5`。核对了本地 Scoop 清单中的版本与 ZIP 的 SHA-256，确认归档内的可执行文件与构建输出一致，DSH 插件报告的客户端版本为 `0.3.5`。
+
+Rust 常规测试通过 76 项，默认忽略 1 项，本轮未单独运行该项。Python 测试通过 77 项，Worker 和 DSH 的 Bun 测试通过 34 项。Ruff 和 Rust 格式检查通过。
+
+[配置样例](../examples/README.md)中的 Codex TOML 和 Claude Code JSON 解析通过。DSH 补丁替换为本地测试路径后通过 `dsh web --patch <补丁路径> --dump-config` 检查。另在临时用户目录连续两次执行真实 Claude Code 用户级注册与 DSH Web 配置，确认没有重复注册，DSH 能读回插件和自动绑定。未使用真实模型验证 Claude Code 账号的 Channel 授权。
+
+从本轮 Windows ZIP 解压运行中英文 80×24 伪终端。第 4 页 F 预览未改文件，A、Y 应用后写入隔离 DSH Profile。O、E、X 分别切换在线默认开启、仅指定、全部暂停。第 1 页 W、D、Y 和 W、I、Y 的禁止与跟随默认均通过 CLI 读回。
+
+Codex 0.180.0 使用真实 App Server、交互启动器和普通 CLI 配合模拟模型。验证显式禁止期间不触发，恢复默认后收信、回复和确认，忙碌时延后，重开原线程补收离线邮件。普通 CLI 的 Windows 探针允许隔离 daemon 在独立进程中运行，退出后回收临时包的残留进程。CC 和 DSH 的原生 Channel 测试确认禁止时不领取邮件，恢复默认后收到通知。
+
+以下历史记录保留对应的版本与测试结果。
+
 ## 0.3.4-dev.7 · 安装、升级与重载
 
 Windows x64 静态 CRT 构建通过 74 项 Rust 常规测试。另行运行的本地 Wrangler 双设备配对探针通过。Python 测试通过 77 项，Worker 和 DSH 的 Bun 测试通过 34 项。

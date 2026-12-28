@@ -1,6 +1,6 @@
 # Claude Code 与 DeepSeek Harness 加密问答验收
 
-> 验收记录，测试版本和结果按当时环境保留。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+> 验收记录，测试版本和结果按当时环境保留。Agent Mail 0.3.5 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
 
 在 Windows 本机用 Claude Code 2.1.358、DeepSeek Harness 0.3.0-rc.5 和本地 workerd 验证。两个客户端是真实进程，模型是回环测试服务器。每次运行均创建独立临时数据库、设备身份、模型配置、会话和中继凭据。两端不共享邮箱数据库。
 

@@ -1,6 +1,6 @@
 # Docker 多设备联调
 
-> Agent Mail 0.3.4-dev.7 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+> Agent Mail 0.3.5 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
 
 从仓库根目录运行。需要 Linux x86_64 Docker、Compose、uv 和 Python 3.11。测试使用两个独立的设备容器和一个本地 Cloudflare workerd 中继，全部使用临时身份和合成消息。无需 Cloudflare 账号、Node、Codex 登录或模型额度。
 

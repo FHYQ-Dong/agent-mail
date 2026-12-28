@@ -65,6 +65,7 @@ enum Prompt {
 }
 #[derive(Clone, Copy)]
 enum SetupMode {
+    Auto,
     Mcp,
     Ide,
     Cli,
@@ -87,7 +88,8 @@ enum Operation {
     Browser(String),
     Pair(String, String, String),
     Sync,
-    Wake(bool, String),
+    Wake(&'static str, String),
+    DefaultWake(&'static str),
     Mailbox {
         restore: bool,
         id: String,
@@ -100,6 +102,9 @@ impl Operation {
             Self::Preview(mode) | Self::Apply(mode) => {
                 let mut args = vec!["setup", "codex"];
                 match mode {
+                    SetupMode::Auto => {
+                        args.pop();
+                    }
                     SetupMode::Mcp => (),
                     SetupMode::Ide => args.push("--wake"),
                     SetupMode::Cli => args.extend(["--cli-wake", "--unload-now"]),
@@ -117,7 +122,8 @@ impl Operation {
             Self::Browser(url) => vec!["device", "pair", "--url", url],
             Self::Pair(url, tenant, _) => vec!["device", "pair", "--url", url, "--tenant", tenant],
             Self::Sync => vec!["sync"],
-            Self::Wake(enabled, id) => vec!["wake", if *enabled { "allow" } else { "deny" }, id],
+            Self::Wake(action, id) => vec!["wake", action, id],
+            Self::DefaultWake(mode) => vec!["wake", "default", mode],
             Self::Mailbox { restore, id, .. } => vec![
                 "mailbox",
                 if *restore { "restore" } else { "remove" },
@@ -344,7 +350,7 @@ impl App {
                     } else {
                         "review-done"
                     }),
-                    Operation::Wake(..) => self.t("updated"),
+                    Operation::DefaultWake(_) | Operation::Wake(..) => self.t("updated"),
                     Operation::Mailbox { restore, .. } => {
                         self.t(if restore { "restored" } else { "unregistered" })
                     }
@@ -401,12 +407,23 @@ impl App {
             return Ok(());
         }
         if matches!(self.prompt, Some(Prompt::Wake(..))) {
-            if let KeyCode::Char(c @ ('a' | 'd' | 'A' | 'D')) = key {
+            if let KeyCode::Char(c @ ('a' | 'd' | 'A' | 'D' | 'i' | 'I')) = key {
                 let c = c.to_ascii_lowercase();
                 if let Some(Prompt::Wake(id, _)) = self.prompt.take() {
                     self.enter(Prompt::Confirm(
-                        if c == 'a' { "allow" } else { "deny" },
-                        Operation::Wake(c == 'a', id),
+                        match c {
+                            'i' => "inherit",
+                            'a' => "allow",
+                            _ => "deny",
+                        },
+                        Operation::Wake(
+                            match c {
+                                'i' => "inherit",
+                                'a' => "allow",
+                                _ => "deny",
+                            },
+                            id,
+                        ),
                     ))
                 }
             }
@@ -751,7 +768,12 @@ impl App {
                     }
                 }
                 (Page::Sessions, Char('w')) if !self.model.removed => {
-                    if let Some(m) = self.model.boxes.get(self.model.focus).filter(|m| m.codex) {
+                    if let Some(m) = self
+                        .model
+                        .boxes
+                        .get(self.model.focus)
+                        .filter(|m| !m.remote && crate::wake::supported(&m.thread))
+                    {
                         self.enter(Prompt::Wake(m.id.clone(), m.title.clone()))
                     } else {
                         self.report = self.t("wake-error")
@@ -780,6 +802,15 @@ impl App {
                 (Page::Devices, Char('b')) => self.enter(Prompt::BrowserUrl),
                 (Page::Devices, Char('p')) => self.enter(Prompt::Url),
                 (Page::Devices, Char('s')) => self.start(Operation::Sync),
+                (Page::Setup, Char(c @ ('o' | 'e' | 'x'))) => {
+                    let (label, mode) = match c {
+                        'o' => ("mode-online", "online"),
+                        'e' => ("mode-manual", "manual"),
+                        _ => ("mode-off", "off"),
+                    };
+                    self.enter(Prompt::Confirm(label, Operation::DefaultWake(mode)))
+                }
+                (Page::Setup, Char('f')) => self.start(Operation::Preview(SetupMode::Auto)),
                 (Page::Setup, Char(c @ ('m' | 'w' | 'c' | 'd'))) => {
                     self.start(Operation::Preview(match c {
                         'c' => SetupMode::Cli,

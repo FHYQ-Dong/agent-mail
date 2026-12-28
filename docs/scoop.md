@@ -1,8 +1,8 @@
 # Agent Mail 安装与设备配对
 
-> Agent Mail 0.3.4-dev.7 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+> Agent Mail 0.3.5 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
 
-## Windows x64 本地开发包升级
+## Windows x64 本地打包与升级
 
 在仓库根目录用 PowerShell 7 运行。第二条命令对已有的用户级 Scoop 安装使用本地升级脚本。首次安装需要 Scoop。
 
@@ -74,9 +74,9 @@ Windows 发布构建优先使用 MSVC，静态链接 C 运行库。切换同一�
 取得同版压缩包与校验文件后，在两个文件所在目录校验并解压到自己的可写目录。ARM64 请把下方的 x86_64 换成 arm64。Actions 使用 Ubuntu 24.04 原生构建，依赖 glibc、OpenSSL 3 等系统库。自行构建需 Rust、C 编译工具、pkg-config 和 OpenSSL 开发包，在仓库根目录执行 sh scripts/package-linux.sh。
 
 ~~~sh
-sha256sum -c agent-mail-0.3.4-dev.7-linux-x86_64.tar.gz.sha256
+sha256sum -c agent-mail-0.3.5-linux-x86_64.tar.gz.sha256
 mkdir -p "$HOME/.local/opt/agent-mail"
-tar -xzf agent-mail-0.3.4-dev.7-linux-x86_64.tar.gz -C "$HOME/.local/opt/agent-mail"
+tar -xzf agent-mail-0.3.5-linux-x86_64.tar.gz -C "$HOME/.local/opt/agent-mail"
 export PATH="$HOME/.local/opt/agent-mail:$PATH"
 agent-mail status
 agent-mail tui --lang en
@@ -87,7 +87,7 @@ agent-mail tui --lang en
 从同一版 Release 或本地构建目录取得对应的 .tar.gz 与 .tar.gz.sha256。以下命令在原生终端中按 uname -m 选择 arm64 或 x86_64。用 Rosetta 启动的终端可能报告 x86_64。包内两个程序使用临时签名，未使用 Apple Developer ID 或公证。若本机安全策略不允许，核对源码后也可在装有 Rust 与 Xcode 命令行工具的 Mac 上运行 sh scripts/package-macos.sh 自行构建。
 
 ~~~sh
-file="agent-mail-0.3.4-dev.7-macos-$(uname -m).tar.gz"
+file="agent-mail-0.3.5-macos-$(uname -m).tar.gz"
 shasum -a 256 -c "$file.sha256" &&
   mkdir -p "$HOME/.local/opt/agent-mail" &&
   tar -xzf "$file" -C "$HOME/.local/opt/agent-mail"
@@ -105,7 +105,7 @@ agent-mail setup codex
 agent-mail setup codex --apply
 ~~~
 
-第一行预览，第二行写入 MCP。重载后运行 agent-mail tui，在邮箱页按 R 选择本机 Codex 会话，或让各会话通过 register_session 注册标题。用 agent-mail sessions 查看邮箱。希望收到消息自动启动新一轮时按 [唤醒教程](rust-wake.md) 预览 agent-mail setup codex --wake、应用并单独授权。另见 [TUI 快捷键](tui.md) 和 [其他宿主](native-channel.md)。
+第一行预览，第二行写入 MCP。重载后运行 agent-mail tui，在邮箱页按 R 选择本机 Codex 会话，或让各会话通过 register_session 注册标题。用 agent-mail sessions 查看邮箱。希望收到消息自动启动新一轮时按 [唤醒教程](rust-wake.md) 预览 agent-mail setup codex --wake、应用后在线默认开启。另见 [TUI 快捷键](tui.md) 和 [其他宿主](native-channel.md)。
 
 ## 跨设备
 

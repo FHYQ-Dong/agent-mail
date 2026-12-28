@@ -22,7 +22,7 @@ mod tests;
 
 #[derive(clap::Args, Debug)]
 #[command(
-    after_help = "Examples:\n  agent-mail codex\n  agent-mail codex resume --last\n  agent-mail codex --binary /path/to/codex -- --no-alt-screen\n\nApprove wake separately for each registered mailbox. Unattended turns may incur charges."
+    after_help = "Examples:\n  agent-mail codex\n  agent-mail codex resume --last\n  agent-mail codex --binary /path/to/codex -- --no-alt-screen\n\nOnline sessions wake by default unless disabled. Unattended turns may incur charges."
 )]
 pub(crate) struct Options {
     /// Absolute path to the stock Codex executable (defaults to codex on PATH)

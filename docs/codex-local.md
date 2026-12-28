@@ -1,6 +1,6 @@
 # Codex 本地接入与实验记录
 
-> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.5 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
 
 以下命令默认从仓库根目录运行。参见 [通用入口](../README.md)。早期实验记录按当时的版本保留，当前补丁验收见 [验证记录](VALIDATION.md)。
 

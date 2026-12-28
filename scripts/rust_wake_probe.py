@@ -142,6 +142,7 @@ wire_api = "responses"
                 else:
                     sender = store
                     origin = store.register(sender_thread, "sender")["mailbox_id"]
+                cmd("wake", "deny", box)
                 started = time.monotonic()
                 if remote:
                     mid = sender.tool("send_message", target=box, body=marker,
@@ -158,7 +159,7 @@ wire_api = "responses"
                 received = time.monotonic()
                 time.sleep(1.2)
                 assert turns() == 1
-                cmd("wake", "allow", box)
+                cmd("wake", "inherit", box)
                 allowed = time.monotonic()
                 wait(2)
                 assert calls == ["read_message", "reply_message", "ack_message"]

@@ -74,12 +74,11 @@ pub(crate) fn manage(path: &Path, db: &mut Connection, action: Action) -> Result
         tx.execute("DELETE FROM unregistered_mailboxes WHERE box=?", [&id])?;
     }
     // Serialize with wake allow/deny, and fail closed if the database commit fails.
-    if wake::valid_uuid(&thread) {
+    if wake::supported(&thread) {
         let file = wake::acl(path);
         let mut grants = wake::grants(&file)?;
-        if grants.remove(&thread) {
-            wake::save_grants(&file, &grants)?;
-        }
+        grants.overrides.insert(thread.clone(), false);
+        grants.save(&file)?;
     }
     tx.commit()?;
     println!(
@@ -150,7 +149,8 @@ mod tests {
         manage(&path, &mut db, remove(true))?;
         assert_eq!(sessions(&db, "")?["sessions"][0]["mailbox_id"], sender);
         assert_eq!(sessions(&db, "")?["sessions"].as_array().unwrap().len(), 1);
-        assert_eq!(wake::grants(&acl)?, [a.clone()].into_iter().collect());
+        assert!(wake::grants(&acl)?.contains(&a));
+        assert!(!wake::grants(&acl)?.contains(&b));
         assert!(call(&mut db, &b, "register_session", &json!({"title":"revive"})).is_err());
         assert!(
             call(

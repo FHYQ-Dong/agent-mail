@@ -1,6 +1,6 @@
 # 本地邮箱事件订阅
 
-> Agent Mail 0.3.4-dev.7 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+> Agent Mail 0.3.5 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
 
 适配器使用 MCP 的 mail_events 观察当前绑定的邮箱。仅限可信本机客户端。订阅只返回元数据，不会取读正文、领取唤醒租约、确认处理或启动模型。可在任意支持 MCP 的宿主内主动查询，也可由适配器在独立连接上反复发起有限时长的等待。
 

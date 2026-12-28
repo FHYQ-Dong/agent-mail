@@ -1,6 +1,6 @@
 # Claude Code 与 DeepSeek Harness 接入
 
-> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.5 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
 
 当前为本地原型。只在可信设备和隔离的目标会话中使用。所有通信方必须指定同一个 SQLite 绝对路径。首次运行先在项目根目录执行 uv sync --locked。Claude 端无需 Bun，双端模拟探针需要 Bun。
 

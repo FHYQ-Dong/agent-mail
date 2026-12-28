@@ -63,6 +63,10 @@ def terminal(args, cwd, env, temporary, plain_data=None):
     kind = win32job.JobObjectExtendedLimitInformation
     info = win32job.QueryInformationJobObject(job, kind)
     info["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if plain_data:
+        # Codex 0.180+ otherwise falls back to in-process mode without a socket.
+        assert Path(env["CODEX_HOME"]) == cwd.parent / "home"
+        info["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_BREAKAWAY_OK
     win32job.SetInformationJobObject(job, kind, info)
     host = Path(os.environ["SystemRoot"]) / "System32/conhost.exe"
     output = bytearray()
@@ -121,6 +125,37 @@ def terminal(args, cwd, env, temporary, plain_data=None):
                 subprocess.run([args[0], "app-server", "daemon", "stop"], cwd=cwd, env=env,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=15, check=False)
+                # Some releases leave a package updater after daemon stop.
+                # Only stop leftover executables in this probe's disposable package tree.
+                import pywintypes
+                import win32api
+                import win32con
+                import win32event
+                import win32process
+                package = (cwd.parent / "home/packages/app-server-daemon").resolve()
+                for pid in win32process.EnumProcesses():
+                    if not pid:
+                        continue
+                    try:
+                        handle = win32api.OpenProcess(win32con.PROCESS_QUERY_INFORMATION |
+                                                      win32con.PROCESS_VM_READ, False, pid)
+                        try:
+                            image = Path(win32process.GetModuleFileNameEx(handle, 0)).resolve()
+                            if image.name != "codex.exe" or not image.is_relative_to(package):
+                                continue
+                            owned = win32api.OpenProcess(win32con.PROCESS_QUERY_INFORMATION |
+                                                         win32con.PROCESS_VM_READ | win32con.SYNCHRONIZE |
+                                                         win32con.PROCESS_TERMINATE, False, pid)
+                            try:
+                                if Path(win32process.GetModuleFileNameEx(owned, 0)).resolve() == image:
+                                    win32api.TerminateProcess(owned, 0)
+                                    win32event.WaitForSingleObject(owned, 3000)
+                            finally:
+                                owned.Close()
+                        finally:
+                            handle.Close()
+                    except pywintypes.error:
+                        continue
             job.Close()
             reader.join(2)
             if plain_data:
@@ -265,10 +300,11 @@ wire_api = "responses"
                 receiver = row("SELECT id,thread FROM sessions WHERE title='CLI receiver'")
                 assert receiver, "Codex did not register via MCP"
                 box, tid = receiver
+                cmd("wake", "deny", box)
                 mid = send()
                 time.sleep(1.2)
                 assert completed() == 1 and not row("SELECT 1 FROM wakeups WHERE message_id=?", mid)
-                cmd("wake", "allow", box)
+                cmd("wake", "inherit", box)
                 verify(p, mid, 2, 1)
             print("PASS new CLI, MCP registration, denied then idle wake, read/reply/ack, clean exit", flush=True)
             with session("resume", tid, "CLI-BUSY") as (p, screen):

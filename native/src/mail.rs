@@ -440,6 +440,13 @@ pub fn serve(db: &mut Connection, binding: Option<String>, role: &str) -> Result
                         allowed(field(p, "name")?),
                         "Tool unavailable on this connection"
                     );
+                    if initialized
+                        && binding.is_none()
+                        && role != "host"
+                        && !field(p, "name")?.starts_with("host_")
+                    {
+                        crate::wake_bridge::bind_codex(db, &t)?;
+                    }
                     let result = call(db, &t, field(p, "name")?, &p["arguments"])?;
                     if initialized
                         && binding.is_none()

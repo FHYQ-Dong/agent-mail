@@ -1,6 +1,6 @@
 # 在 Windows 的 Codex 中第一次使用 Agent Mail
 
-> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.5 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
 
 > Python 历史实现与本地测试。新安装使用 [Rust 指南](scoop.md) 和 [管理版 Worker](cloudflare-deploy.md)。
 

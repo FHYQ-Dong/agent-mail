@@ -1,6 +1,6 @@
 # Rust 版 Codex 自动唤醒
 
-> Agent Mail 0.3.4-dev.7 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+> Agent Mail 0.3.5 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
 
 Windows、Linux 和 macOS 使用同一份 Rust 代码。安装包内的 agent-mail 与 agent-mail-codex 两个入口都要保留。各启动方式共用本机邮箱、唤醒授权、投递租约和滚动小时预算。自动唤醒可能消耗模型额度。
 
@@ -17,7 +17,7 @@ agent-mail setup codex --cli-wake --unload-now --apply
 - **保留原延迟**。首次配置时从两条命令去掉 `--unload-now`。此版本 Codex 默认约 60 秒。窗口关闭后仍加载的线程在这段时间内可能继续收信并触发唤醒。要切换回原延迟，请先用下方禁用命令移除 Agent Mail 写入的零延迟设置。
 - **只同步**。只需要工具和收发时用 `agent-mail setup codex --apply`。已启用唤醒的用户要单独关闭唤醒。
 
-重新打开 `codex` 或 `codex resume`。新会话先完成一轮，在 TUI 用 **1 → R → 1** 登记，选中本机邮箱按 **W → A → Y** 授权。已登记且已授权的邮箱不用重复操作。无须保持 TUI 打开。
+重新打开 `codex` 或 `codex resume`。新会话先完成一轮。默认本机 daemon 的已加载线程自动登记，在线默认开启，无须保持 TUI 打开。若宿主回退到进程内模式，使用下方交互启动器。
 
 普通终端由 `session_mail` MCP 连到 `$CODEX_HOME/app-server-control/app-server-control.sock`。同一数据目录和 Codex 主目录的多个 MCP 只选一个接收进程。仅检查有待投递消息且已授权的线程，查询已加载列表和空闲状态，不主动恢复、不订阅线程。忙碌时等待，已卸载的会话在下次恢复时补收。工作期间需要 Codex 默认本机服务可用，远程、独立运行的 `--no-daemon` 或另一个主目录的 App Server 不在这条连接的范围内。启用标记和配置路径不代表连接已经建立。
 
@@ -38,7 +38,7 @@ agent-mail codex resume <thread-uuid>   # 指定 Codex 会话 UUID，替换整�
 agent-mail codex                        # 新建会话
 ~~~
 
-使用 Codex 的会话 UUID，邮箱 UUID 仅用于 Agent Mail 操作。新会话先完成一轮，在另一个终端打开 `agent-mail tui`，按 **1 → R → 1** 搜索并登记，选中本机邮箱按 **W → A → Y** 授权。也可以用下文第 2 节的命令。保持该 Codex 终端打开。已配对设备共用现有同步器。未配对的本机邮箱可离线通信。
+使用 Codex 的会话 UUID，邮箱 UUID 仅用于 Agent Mail 操作。新会话先完成一轮。保持该 Codex 终端打开。已配对设备共用现有同步器。未配对的本机邮箱可离线通信。
 
 普通 `codex` 不会经由此入口。CLI 不需要配置 VS Code，也不需要安装扩展补丁。启动器复用同一数据目录下已配置的 `session_mail`。没有配置时通过 App Server 参数临时加载 MCP 和唤醒功能，不把这些配置写入用户文件。原版 Codex 仍可能保存自己的终端偏好。已明确禁用 MCP 或数据目录不匹配时停止启动。可用 `agent-mail --data-dir <绝对目录> codex resume` 选择原来的目录。
 
@@ -85,18 +85,11 @@ agent-mail setup codex --wake --binary 'D:\Tools\codex.exe' --settings "$env:APP
 
 更换数据目录时在每条命令使用同一 --data-dir 参数。若已有不同的启动配置，先备份并核对 agent-mail-launcher.json 再处理。不要给启动 VS Code 的父进程遗留 AGENT_MAIL_CODEX_BIN、DB、ALLOW、BUDGET、HOURLY_BUDGET 等环境设置，它们会覆盖文件模式。代理子进程不会继承 AGENT_MAIL_ 前缀的环境变量。
 
-## 2. 仅授权需要的会话
+## 2. 在线默认开启
 
-重载 VS Code 窗口。新建两个可信测试会话，请它们分别调用 session_mail 的 register_session，标题设为 Mail-A 和 Mail-B。查看并逐个允许自动唤醒。
+重新加载宿主，手动打开两个可信测试会话，分别让 `register_session` 设置标题 Mail-A 和 Mail-B。使用 `agent-mail wake default` 查看全局模式，使用 `agent-mail wake list` 检查邮箱。默认 `online` 无需逐个允许，`manual` 仅允许指定邮箱，`off` 全部暂停。
 
-~~~powershell
-agent-mail wake list
-agent-mail wake allow title:Mail-A
-agent-mail wake allow title:Mail-B
-agent-mail wake list
-~~~
-
-重名时把 title:Mail-A 换为 list 给出的邮箱 UUID。未授权会话仍能通过 MCP 手动收发。启用期间不要为同一会话同时开启其他自动唤醒适配器。
+单个邮箱可用 `agent-mail wake deny title:Mail-A` 禁止，`agent-mail wake allow title:Mail-A` 允许，`agent-mail wake inherit title:Mail-A` 恢复跟随默认。重名时使用邮箱 UUID。规则与旧版迁移见[入门指南](getting-started.md)。不要为同一会话同时开启多个自动唤醒适配器。
 
 只给 A 发一条要求。请它通过 list_sessions 找到 B，发信询问 17 加 25，让 B 只回复一次再确认。A 发出消息后先结束当前轮。如果自动唤醒成功，两边在各自的原有会话内使用 read_message、reply_message 和 ack_message。客户端的工具审批仍然生效。自动唤醒可能使用真实模型额度，其他会话来信不能代替用户授权。原版 UI 不保证渲染独立来信卡片。
 
@@ -133,4 +126,4 @@ uv run --locked python scripts/rust_cli_wake_probe.py --exe native/target/releas
 uv run --locked python scripts/rust_cli_wake_probe.py --exe native/target/release/agent-mail.exe --temporary
 ~~~
 
-第一个脚本可通过 --codex 指定下游程序的绝对路径。验证未授权时不触发、授权后独立轮次、工具读取与关联回复、业务确认、单会话限额、同进程恢复和一条用户输入。后三条在 Windows conhost 运行实际 Codex 终端，覆盖新建、按 UUID 恢复、忙碌等待、退出后补收与进程清理。--plain 直接启动原版 Codex，检查 MCP 接管和释放。最后两条测试独立启动器，分别使用预配置和动态加载的 MCP。这些测试只使用本机模拟模型。
+第一个脚本可通过 --codex 指定下游程序的绝对路径。验证禁止时不触发、恢复默认后独立轮次、工具读取与关联回复、业务确认、单会话限额、同进程恢复和一条用户输入。后三条在 Windows conhost 运行实际 Codex 终端，覆盖新建、按 UUID 恢复、忙碌等待、退出后补收与进程清理。--plain 直接启动原版 Codex，检查 MCP 接管和释放。最后两条测试独立启动器，分别使用预配置和动态加载的 MCP。这些测试只使用本机模拟模型。

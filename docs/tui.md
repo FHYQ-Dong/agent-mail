@@ -1,6 +1,10 @@
 # Agent Mail TUI · 终端控制台
 
-> Agent Mail 0.3.4-dev.7 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+> Agent Mail 0.3.5 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+
+## 一键配置与在线唤醒
+
+第 4 页按 **F** 预览已检测到的客户端，**A → Y** 应用，然后重载宿主。**O → Y** 在线默认开启，**E → Y** 仅显式允许，**X → Y** 全部暂停。第 1 页选中邮箱后按 **W**，选择 **A** 允许、**D** 禁止或 **I** 跟随默认，再按 **Y**。全局暂停优先。自动唤醒可能消耗模型额度。查看[接入范围及升级注意事项](getting-started.md)。
 
 ## 设置提醒策略
 
@@ -14,7 +18,7 @@
 
 作用范围是当前本机邮箱库的所有会话。已读后的提醒从首次取读、最后关联回复、最近宿主接受这三个时间中取最晚值计算。已符合条件的历史任务可能立即唤醒。未读且无回复的邮件仍沿用原有投递等待期。已确认邮件始终不再提醒。保存设置不写入任何取读时间或确认回执。
 
-菜单中的 B、W、M、A 分别进入额度、当前 Codex 会话授权、管理器和登录自启操作。切换到这些操作不会保存尚未确认的策略。
+菜单中的 B、W、M、A 分别进入额度、当前本机会话的唤醒设置、管理器和登录自启操作。切换到这些操作不会保存尚未确认的策略。
 
 ## 处理已读来信
 
@@ -74,7 +78,7 @@ agent-mail --data-dir 'D:\Private\Mail' tui
 | 1 邮箱 | O、M、A | 筛选在线、启停后台管理器、切换登录自启 |
 | 1 邮箱 | R | 按 1 至 4 选择客户端，输入或选择会话，Enter 编辑邮箱名称，Enter 预览，再按 Enter 确认 |
 | 1 邮箱 | ↑↓ 或 J/K，/，Enter | 按邮箱 ID、标题、项目或标签过滤，选中后打开历史。Esc 清除筛选 |
-| 1 邮箱 | W，然后 A 或 D，最后 Y | 允许或禁止当前本机 Codex 会话自动唤醒。按邮箱 UUID 授权，避免同名冲突 |
+| 1 邮箱 | W，然后 A、D 或 I，最后 Y | 当前本机 Codex、Claude Code 或 DSH 会话允许、禁止或跟随默认 |
 | 1 邮箱 | Delete → Y | 注销选中的本机邮箱。先核对标题和邮箱 UUID，Esc 取消 |
 | 1 邮箱 | X，U → Y | X 在已注销与正常列表之间切换。选中已注销邮箱后按 Enter 查看历史，按 U 再按 Y 恢复 |
 | 2 历史 | ↑↓，PgUp/PgDn，P，A，W，Esc | 浏览、筛选待确认、确认完成或请求一次提醒。仅浏览不改变消息状态 |
@@ -121,7 +125,7 @@ agent-mail mailbox restore $box --yes
 
 按 UUID 合并 `CODEX_HOME/session_index.jsonl` 和版本号最高的 `state_*.sqlite` 中的 Codex 线程元数据。SQLite 目录优先使用 config.toml 的 `sqlite_home`，其次为 `CODEX_SQLITE_HOME`，默认是 `CODEX_HOME`。只读打开，优先使用当前名称，不读取会话记录文件。排除 SQLite 标为已归档或子代理的记录，包括 Guardian review。若数据库暂时不可读，可刷新或手动粘贴完整 UUID。由其他客户端导入 Codex 的会话，仍从 **1 → R → 1** 选择。
 
-除 Codex 外，需要知道实际会话 ID。不用添加宿主前缀。会话 ID 与自选的邮箱名称分开填写。预览中用 PgUp/PgDn 核对长 ID，Backspace 返回修改，Esc 取消。重复登记保留原有名称、项目和标签。登记只创建或定位本机邮箱，不会启动客户端或授予自动唤醒权限。接收时对应的 Channel 或固定绑定的 MCP 进程需要使用同一数据目录和会话 ID。每个固定绑定使用独立连接。
+除 Codex 外，需要知道实际会话 ID。不用添加宿主前缀。会话 ID 与自选的邮箱名称分开填写。预览中用 PgUp/PgDn 核对长 ID，Backspace 返回修改，Esc 取消。重复登记保留原有名称、项目和标签。登记只创建或定位本机邮箱，不会启动客户端。已连接的原生接收端遵循当前唤醒策略。接收时对应的 Channel 或固定绑定的 MCP 进程需要使用同一数据目录和会话 ID。每个固定绑定使用独立连接。
 
 Codex 页会定期重新检查配置文件。检查通过表示本地文件与程序路径一致，已有窗口仍可能需要重新加载。邮箱页的 W 控制单个会话授权，Codex 页的 W 预览宿主设置。
 
@@ -137,10 +141,10 @@ Codex 页会定期重新检查配置文件。检查通过表示本地文件与�
 
 Run `agent-mail tui --lang en` in an interactive terminal. An explicit language takes precedence over AGENT_MAIL_LANG and the OS locale. Press **L** to switch between English and Simplified Chinese without changing your settings.
 
-- **1 Mailboxes**. Press **R** and choose **1** Codex, **2** Claude Code, **3** DeepSeek Harness, or **4** another MCP host. Search Codex by title or UUID. Other hosts use their actual session ID and, for a custom MCP binding, the harness name. Review and confirm with **Enter**. Registration keeps existing metadata and does not start the host. Press **W**, then **A** or **D**, then **Y** to allow or deny wake for the selected local Codex mailbox.
+- **1 Mailboxes**. Press **R** and choose **1** Codex, **2** Claude Code, **3** DeepSeek Harness, or **4** another MCP host. Search Codex by title or UUID. Other hosts use their actual session ID and, for a custom MCP binding, the harness name. Review and confirm with **Enter**. Registration keeps existing metadata and does not start the host. Press **W**, then **A** or **D**, then **Y** to allow or deny wake for the selected local mailbox.
 - **2 History**. Inspect up to 100 recent messages without fetching or acknowledging them. Page Up and Page Down scroll the body. Timestamps use UTC.
 - **3 Device**. Press **I** for the device ID, **B** to pair in a browser, **P** to redeem a one-time code, or **S** to sync. **F5** verifies credentials without fetching mail. Press **N** to rename this device on the relay, **Enter** to review and **Y** to save. Empty names clear the label. Enrollment and peer trust are separate steps.
 - **3 → D Discover devices**. On each enrolled device, select the other and press Enter to publish the local public card and send a five-minute request. If waiting, use F5 then Enter after the other device publishes. Compare all eight groups on both screens before pressing M on each. Use Space for mailboxes, T for current tag matches, A for all current and future mailboxes. Enter previews, Backspace edits, Y replaces this device’s sharing scope. Esc cancels before saving. Leave both TUIs open to sync. Automatic wake requires a connected host and separate permission.
-- **1 Mailboxes (development build)**. Press **Delete → Y** to unregister a local mailbox and keep its history. **X** toggles the removed list. **U → Y** restores the same ID without individual grants. Devices sharing all mailboxes regain access.
-- **4 Codex**. Press **M** to preview MCP configuration or **W** to include VS Code idle wake. In the development build **C** enables wake for plain `codex` and releases all MCPs when an idle thread loses its last subscriber. To keep the unload delay use `agent-mail setup codex --cli-wake --apply` instead. **D** disables CLI wake. **A** followed by **Y** applies the preview. Restart the host and authorize each mailbox separately. Automatic turns can use model quota and may need tool approval.
+- **1 Mailboxes**. Press **Delete → Y** to unregister a local mailbox and keep its history. **X** toggles the removed list. **U → Y** restores the same ID without individual grants. Devices sharing all mailboxes regain access.
+- **4 Codex**. Press **M** to preview MCP configuration or **W** to include VS Code idle wake. **C** enables wake for plain `codex` and releases all MCPs when an idle thread loses its last subscriber. To keep the unload delay use `agent-mail setup codex --cli-wake --apply` instead. **D** disables CLI wake. **A** followed by **Y** applies the preview. Reload the host. Online sessions wake by default. Use O for online, E for explicit only or X to pause, then Y. Automatic turns can use model quota and may need tool approval.
 - **Tab** changes pages. **F5** refreshes. **Esc** cancels a prompt or returns to Codex configuration status. **Q** exits. Commands and diagnostic output may retain their original language.

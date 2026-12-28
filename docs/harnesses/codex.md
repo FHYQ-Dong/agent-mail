@@ -1,6 +1,6 @@
 # Codex 接入调研
 
-> 历史调研，以下结论对应当时的宿主和测试环境。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](../getting-started.md)和[配置样例](../../examples/README.md)。
+> 历史调研，以下结论对应当时的宿主和测试环境。Agent Mail 0.3.5 当前接入见[安装指南](../getting-started.md)和[配置样例](../../examples/README.md)。
 
 **第一版优先用 MCP 收发，独立 Agent 卡片作为可选增强。** 需要主动通知时，在本机适配器按客户端能力选择投递方式。中心服务只认识邮箱、设备和消息 ID，无须访问 Codex 的控制接口。
 

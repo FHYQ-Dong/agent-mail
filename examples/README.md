@@ -1,4 +1,4 @@
-# Agent Mail 0.3.4-dev.7 配置样例
+# Agent Mail 0.3.5 配置样例
 
 三个样例使用同一台 Windows 电脑上的 Scoop 安装目录。先运行 `scoop prefix agent-mail` 和 `agent-mail status`，把文件中的 `C:/Users/USER/scoop/apps/agent-mail/current` 整段替换为真实安装路径。路径中可以有空格。Linux 或 macOS 用绝对路径并去掉 .exe。示例不包含账号或密钥。
 

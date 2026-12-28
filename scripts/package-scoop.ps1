@@ -48,7 +48,7 @@ if ($ReleaseBase) {
     architecture=@{'64bit'=@{url=$url;hash=(Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()}}
     bin='agent-mail.exe'
     persist='data'
-    notes='Run agent-mail tui, or preview your Codex setup using agent-mail setup codex.'
+    notes='Preview with agent-mail setup or use agent-mail setup --auto. Online sessions wake by default and may consume model quota.'
 } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $dest 'agent-mail.json') -Encoding utf8NoBOM
 Copy-Item scripts/install-scoop.ps1,scripts/upgrade-scoop.ps1 $dest -Force
 Write-Host "Package $file"

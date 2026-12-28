@@ -80,7 +80,24 @@ fn channels_separate_delivery_fetch_and_ack() {
         let mid = receive()["result"]["structuredContent"]["message_id"].clone();
         assert!(mid.is_string());
         assert!(rx.recv_timeout(Duration::from_millis(400)).is_err());
+        let update = |action: &str| {
+            let result = Command::new(BIN)
+                .arg("--data-dir")
+                .arg(root.path())
+                .args(["wake", action, &mailbox])
+                .output()
+                .unwrap();
+            assert!(result.status.success());
+        };
+        update("deny");
         send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+        assert!(rx.recv_timeout(Duration::from_millis(650)).is_err());
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM wakeups", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        update("inherit");
         let note = receive();
         assert!(!note.to_string().contains("private-test-body"));
         if harness == "deepseek" {

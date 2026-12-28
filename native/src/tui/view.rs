@@ -5,6 +5,9 @@ use ratatui::{
 };
 const ACTIVE: Color = Color::Cyan;
 fn wake_label(a: &App, m: &super::model::Mailbox, details: bool) -> String {
+    if !m.codex && !m.remote && !a.model.removed && crate::wake::supported(&m.thread) {
+        return a.t(m.wake);
+    }
     if !m.codex || a.model.removed {
         return a.t("none");
     }
@@ -110,7 +113,8 @@ fn show_setup(f: &mut Frame, area: Rect, a: &App) {
         let grants = a
             .setup
             .grants
-            .map(|n| n.to_string())
+            .as_deref()
+            .map(|mode| a.t(&format!("mode-{mode}")))
             .unwrap_or_else(|| a.t("wake-unknown"));
         text.push_line(format!("{}  {grants}", a.t("setup-grants")));
         text.push_line(a.t("setup-note").gray());
@@ -249,7 +253,10 @@ pub(super) fn render(f: &mut Frame, a: &App) {
                                     } else {
                                         t(m.presence)
                                     },
-                                    if m.codex && !a.model.removed {
+                                    if !m.remote
+                                        && crate::wake::supported(&m.thread)
+                                        && !a.model.removed
+                                    {
                                         wake_label(a, m, false)
                                     } else {
                                         m.id.chars().take(8).collect::<String>()
@@ -539,6 +546,7 @@ pub(super) fn render(f: &mut Frame, a: &App) {
                         "manager-stop-note"
                     }),
                     Operation::Pair(url, tenant, _) => format!("{url}\n{tenant}"),
+                    Operation::DefaultWake(mode) => a.t(&format!("mode-{mode}")),
                     Operation::Wake(_, id) => id.clone(),
                     Operation::Mailbox { restore, id, title } => format!(
                         "{id}\n{}\n{}",
@@ -579,11 +587,11 @@ mod tests {
         app.page = Page::Setup;
         app.setup.mcp = Check::Ready;
         app.setup.vscode = Check::Invalid;
-        app.setup.grants = Some(2);
+        app.setup.grants = Some("online".into());
         let mut term = Terminal::new(TestBackend::new(54, 14)).unwrap();
         for (zh, ready, invalid, grants) in [
-            (false, "Configured", "Invalid", "Sessions allowed"),
-            (true, "已配置", "格式错误", "已授权自动唤醒"),
+            (false, "Configured", "Invalid", "Wake policy"),
+            (true, "已配置", "格式错误", "默认唤醒"),
         ] {
             app.lang.zh = zh;
             term.draw(|f| render(f, &app)).unwrap();

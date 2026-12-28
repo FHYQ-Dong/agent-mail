@@ -69,7 +69,7 @@ impl Client {
         bail!("App Server timed out")
     }
 
-    fn loaded(&mut self, wanted: &BTreeSet<String>, stop: &AtomicBool) -> Result<BTreeSet<String>> {
+    fn loaded(&mut self, stop: &AtomicBool) -> Result<BTreeSet<String>> {
         let mut found = BTreeSet::new();
         let mut cursor = Value::Null;
         for _ in 0..100 {
@@ -78,12 +78,12 @@ impl Client {
             }
             let page = self.request("thread/loaded/list", json!({"cursor":cursor,"limit":100}))?;
             for id in page["data"].as_array().context("Invalid loaded threads")? {
-                if let Some(id) = id.as_str().filter(|t| wanted.contains(*t)) {
+                if let Some(id) = id.as_str().filter(|t| wake::valid_uuid(t)) {
                     found.insert(id.to_owned());
                 }
             }
             cursor = page["nextCursor"].clone();
-            if cursor.is_null() || found.len() == wanted.len() {
+            if cursor.is_null() {
                 return Ok(found);
             }
             ensure!(cursor.is_string(), "Invalid thread cursor");
@@ -100,6 +100,7 @@ impl Drop for Client {
 
 struct Receiver {
     observed: Observations,
+    next_scan: Instant,
     db: Connection,
     acl: PathBuf,
     socket: PathBuf,
@@ -116,22 +117,33 @@ impl Receiver {
     }
     fn poll_due(&mut self, stop: &AtomicBool, busy: &mut BTreeSet<String>) -> Result<()> {
         let due = wake::grants(&self.acl)?;
-        if due.is_empty() {
+        if due.mode == "off" {
             return Ok(());
         }
+        let candidates=self.db.prepare("SELECT DISTINCT s.thread FROM wake_candidates m JOIN active_sessions s ON s.id=m.recipient")?
+            .query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut wanted = BTreeSet::new();
         let limits = quota::effective(&self.db, (self.budget, self.hourly), None)?;
-        for tid in &due {
+        for tid in candidates
+            .iter()
+            .filter(|id| wake::valid_uuid(id) && due.contains(id))
+        {
             if ready(&self.db, tid, limits)? {
                 wanted.insert(tid.clone());
             }
         }
-        if wanted.is_empty() || stop.load(Ordering::Acquire) {
+        if (wanted.is_empty() && Instant::now() < self.next_scan) || stop.load(Ordering::Acquire) {
             return Ok(());
         }
         let mut client = Client::connect(&self.socket)?;
-        let loaded = client.loaded(&wanted, stop)?;
-        for tid in loaded {
+        let loaded = client.loaded(stop)?;
+        if Instant::now() >= self.next_scan {
+            self.next_scan = Instant::now() + Duration::from_secs(5);
+            for tid in &loaded {
+                bind_codex(&self.db, tid)?;
+            }
+        }
+        for tid in loaded.into_iter().filter(|t| wanted.contains(t)) {
             if stop.load(Ordering::Acquire) {
                 break;
             }
@@ -191,6 +203,7 @@ fn run(path: &Path, home: &Path, stop: &AtomicBool) -> Result<()> {
     }
     let mut receiver = Receiver {
         observed: Observations::default(),
+        next_scan: Instant::now(),
         db: open_database(path)?,
         acl: wake::acl(path),
         socket,

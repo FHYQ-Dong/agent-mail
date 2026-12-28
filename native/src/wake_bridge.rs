@@ -93,6 +93,17 @@ pub(crate) fn reserve(
     Ok(())
 }
 
+pub(crate) fn bind_codex(db: &Connection, tid: &str) -> Result<()> {
+    if wake::valid_uuid(tid)
+        && !db
+            .prepare_cached("SELECT 1 FROM sessions WHERE thread=?")?
+            .exists([tid])?
+    {
+        crate::mail::ensure_mailbox(db, tid, &format!("Codex · {}", &tid[tid.len() - 8..]))?;
+    }
+    Ok(())
+}
+
 fn ready(db: &Connection, tid: &str, limits: (u8, u32)) -> Result<bool> {
     if !db.prepare_cached(PENDING)?.exists(params![tid, now()?])? {
         return Ok(false);
@@ -287,12 +298,14 @@ fn tick(
         (
             state
                 .idle
-                .intersection(&allowed)
+                .iter()
+                .filter(|id| allowed.contains(id))
                 .cloned()
                 .collect::<BTreeSet<_>>(),
             state
                 .active
-                .intersection(&allowed)
+                .iter()
+                .filter(|id| allowed.contains(id))
                 .cloned()
                 .collect::<BTreeSet<_>>(),
             state
@@ -301,6 +314,11 @@ fn tick(
                 .any(|(t, _)| t.elapsed() < Duration::from_secs(15)),
         )
     };
+    for tid in targets.iter().chain(&active) {
+        if !observed.0.contains_key(tid) {
+            bind_codex(db, tid)?;
+        }
+    }
     observed.update(db, &targets, &active);
     if in_flight {
         return Ok(());
@@ -456,6 +474,24 @@ pub fn run() -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_binding_preserves_identity_and_removal() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = crate::mail::open(&dir.path().join("test.sqlite3"))?;
+        let tid = Uuid::new_v4().to_string();
+        bind_codex(&db, &tid)?;
+        let id: String = db.query_row("SELECT id FROM sessions", [], |r| r.get(0))?;
+        db.execute("UPDATE sessions SET title='custom'", [])?;
+        bind_codex(&db, &tid)?;
+        assert!(
+            db.prepare("SELECT 1 FROM sessions WHERE id=? AND title='custom'")?
+                .exists([&id])?
+        );
+        db.execute("INSERT INTO unregistered_mailboxes(box) VALUES(?)", [&id])?;
+        bind_codex(&db, &tid)?;
+        assert!(!db.prepare("SELECT 1 FROM active_sessions")?.exists([])?);
+        Ok(())
+    }
     #[test]
     fn stdio_only() {
         let check = |args: &str| {

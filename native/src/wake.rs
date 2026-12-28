@@ -1,4 +1,4 @@
-//! Explicit Codex thread grants and launch configuration. No network listener.
+//! Local session wake policy and launch configuration. No network listener.
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Subcommand};
 use jsonc_parser::{ParseOptions, cst::CstRootNode};
@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 pub(crate) const SETTING: &str = "chatgpt.cliExecutable";
 pub(crate) const LAUNCHER: &str = "agent-mail-launcher.json";
-#[derive(Args)]
+#[derive(Args, Default)]
 #[group(id = "WakeSetup")]
 pub struct Setup {
     /// Enable native wake for plain codex via its local App Server, without changing VS Code
@@ -26,7 +26,7 @@ pub struct Setup {
     /// Disable plain codex wake and revert an Agent Mail managed unload delay
     #[arg(long, conflicts_with = "wake")]
     pub disable_cli_wake: bool,
-    /// Enable agent messages and wire the VS Code stdio launcher (still requires per-session allow)
+    /// Enable agent messages and wire the VS Code stdio launcher
     #[arg(long)]
     pub wake: bool,
     /// Absolute path of the downstream Codex executable or proxy
@@ -52,7 +52,14 @@ pub enum Action {
         #[arg(long, requires = "session")]
         global: Option<u32>,
     },
-    /// List eligible local Codex mailboxes and the current wake permission
+    /// Show or change the policy. Online by default, manual for explicit allows, off pauses all.
+    Default {
+        #[arg(value_parser=["online","manual","off"])]
+        mode: Option<String>,
+    },
+    /// Clear a local override
+    Inherit { target: String },
+    /// List eligible local mailboxes and the current wake permission
     List,
     /// Allow a mailbox UUID or exact title:NAME
     Allow { target: String },
@@ -122,14 +129,63 @@ pub(crate) fn acl(db: &Path) -> PathBuf {
 pub fn valid_uuid(s: &str) -> bool {
     Uuid::parse_str(s).is_ok_and(|u| u.to_string() == s)
 }
-pub fn grants(path: &Path) -> Result<BTreeSet<String>> {
-    if !path.try_exists()? {
-        return Ok(BTreeSet::new());
+pub fn supported(id: &str) -> bool {
+    valid_uuid(id)
+        || ["claude-code:", "deepseek:"].iter().any(|p| {
+            id.strip_prefix(p).is_some_and(|v| {
+                !v.trim().is_empty() && v.chars().count() <= 512 && !v.chars().any(char::is_control)
+            })
+        })
+}
+pub struct Policy {
+    pub mode: String,
+    pub overrides: std::collections::BTreeMap<String, bool>,
+}
+impl Policy {
+    pub fn contains(&self, id: &str) -> bool {
+        supported(id)
+            && self.mode != "off"
+            && self
+                .overrides
+                .get(id)
+                .copied()
+                .unwrap_or(self.mode == "online")
     }
-    let ids: BTreeSet<String> =
-        serde_json::from_str(fs::read_to_string(path)?.trim_start_matches('\u{feff}'))?;
-    ensure!(ids.iter().all(|s| valid_uuid(s)), "Invalid grant file");
-    Ok(ids)
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let mut file =
+            tempfile::NamedTempFile::new_in(path.parent().context("Missing grant directory")?)?;
+        serde_json::to_writer(
+            &mut file,
+            &json!({"mode": self.mode, "overrides":self.overrides}),
+        )?;
+        file.as_file().sync_all()?;
+        file.persist(path)?;
+        Ok(())
+    }
+}
+pub fn grants(path: &Path) -> Result<Policy> {
+    let mut policy = Policy {
+        mode: "online".into(),
+        overrides: Default::default(),
+    };
+    if !path.try_exists()? {
+        return Ok(policy);
+    }
+    let v: Value = serde_json::from_str(fs::read_to_string(path)?.trim_start_matches('\u{feff}'))?;
+    if v.is_array() {
+        let ids: BTreeSet<String> = serde_json::from_value(v)?;
+        ensure!(ids.iter().all(|id| valid_uuid(id)), "Invalid grant file");
+        policy.overrides = ids.into_iter().map(|id| (id, true)).collect();
+    } else {
+        policy.mode = serde_json::from_value(v["mode"].clone())?;
+        policy.overrides = serde_json::from_value(v["overrides"].clone())?;
+        ensure!(
+            matches!(policy.mode.as_str(), "online" | "manual" | "off")
+                && policy.overrides.keys().all(|id| supported(id)),
+            "Invalid wake policy"
+        );
+    }
+    Ok(policy)
 }
 pub fn manage(db: &Path, conn: &mut Connection, action: Action) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -150,6 +206,18 @@ pub fn manage(db: &Path, conn: &mut Connection, action: Action) -> Result<()> {
     let hosts = crate::presence::Snapshot::wake_hosts(&tx);
     let path = acl(db);
     let mut allowed = grants(&path)?;
+    if let Action::Default { mode } = action {
+        if let Some(mode) = mode {
+            allowed.mode = mode;
+            allowed.save(&path)?;
+        }
+        tx.commit()?;
+        println!(
+            "{}",
+            json!({"mode":allowed.mode,"overrides":allowed.overrides.len()})
+        );
+        return Ok(());
+    }
     let mut out = Vec::new();
     let mut selected = None;
     {
@@ -158,12 +226,14 @@ pub fn manage(db: &Path, conn: &mut Connection, action: Action) -> Result<()> {
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let thread: String = row.get(1)?;
-            if !valid_uuid(&thread) {
+            if !supported(&thread) {
                 continue;
             }
             let mailbox: String = row.get(0)?;
             let title: String = row.get(2)?;
-            if let Action::Allow { target } | Action::Deny { target } = &action {
+            if let Action::Allow { target } | Action::Deny { target } | Action::Inherit { target } =
+                &action
+            {
                 if target
                     .strip_prefix("title:")
                     .map_or(target != &mailbox, |t| t != title)
@@ -176,8 +246,8 @@ pub fn manage(db: &Path, conn: &mut Connection, action: Action) -> Result<()> {
                 );
                 selected = Some(thread.clone());
             }
-            let mut item = json!({"mailbox":mailbox,"title":title,"project":row.get::<_,String>(3)?,"enabled":allowed.contains(&thread)});
-            if matches!(action, Action::List) {
+            let mut item = json!({"mailbox":mailbox,"title":title,"project":row.get::<_,String>(3)?,"enabled":allowed.contains(&thread),"override":allowed.overrides.get(&thread),"mode":allowed.mode});
+            if matches!(action, Action::List) && valid_uuid(&thread) {
                 item["wake_host"] = json!(match hosts.state(&thread) {
                     "wake-idle" => "idle",
                     "wake-busy" => "busy",
@@ -192,21 +262,24 @@ pub fn manage(db: &Path, conn: &mut Connection, action: Action) -> Result<()> {
         }
     }
     if !matches!(action, Action::List) {
-        let target = selected.context("Missing local Codex mailbox. Register it first")?;
-        let enabled = matches!(action, Action::Allow { .. });
-        if enabled {
-            allowed.insert(target);
+        let target = selected.context("Missing local mailbox. Register it first")?;
+        if matches!(action, Action::Inherit { .. }) {
+            allowed.overrides.remove(&target);
         } else {
-            allowed.remove(&target);
+            allowed
+                .overrides
+                .insert(target.clone(), matches!(action, Action::Allow { .. }));
         }
-        out[0]["enabled"] = Value::Bool(enabled);
-        save_grants(&path, &allowed)?;
+        out[0]["enabled"] = json!(allowed.contains(&target));
+        out[0]["override"] = json!(allowed.overrides.get(&target));
+        allowed.save(&path)?;
     }
     tx.commit()?;
     println!("{}", serde_json::to_string(&out)?);
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn save_grants(path: &Path, allowed: &BTreeSet<String>) -> Result<()> {
     let mut file =
         tempfile::NamedTempFile::new_in(path.parent().context("Missing grant directory")?)?;

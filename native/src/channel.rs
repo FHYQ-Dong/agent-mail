@@ -174,6 +174,7 @@ pub fn serve(path: &Path, db: &mut Connection, args: Args) -> Result<()> {
         u64::MAX
     };
     let mut pending: Option<(Value, Instant)> = None;
+    let acl = crate::wake::acl(path);
     let mut next = Instant::now();
     loop {
         let delay = next
@@ -231,7 +232,11 @@ pub fn serve(path: &Path, db: &mut Connection, args: Args) -> Result<()> {
         {
             pending = None;
         }
-        if !ready || remaining == 0 || pending.is_some() {
+        if !ready
+            || remaining == 0
+            || pending.is_some()
+            || !crate::wake::grants(&acl).is_ok_and(|p| p.contains(&key))
+        {
             continue;
         }
         let Ok(claim) = host_wakeup(db, &key, &json!({})) else {

@@ -233,7 +233,7 @@ mod tests {
         m.refresh().unwrap();
         assert_eq!(m.boxes.len(), 1);
         assert_eq!(m.boxes[0].unread, 1);
-        assert_eq!(m.boxes[0].wake, "wake-no");
+        assert_eq!(m.boxes[0].wake, "wake-yes");
         std::fs::write(&m.acl, "invalid").unwrap();
         m.refresh().unwrap();
         assert_eq!(m.boxes[0].wake, "wake-unknown");

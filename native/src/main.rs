@@ -4,6 +4,7 @@ mod daemon;
 mod device;
 mod mail;
 mod manager;
+mod onboarding;
 mod presence;
 mod tui;
 mod wake;
@@ -41,14 +42,26 @@ enum Action {
         #[arg(long, requires = "harness")]
         session: Option<String>,
     },
-    /// Print the Codex config or install it with --apply
+    /// Preview detected clients, or configure them with --auto
     Setup {
-        #[arg(value_parser=["codex"])]
-        host: String,
+        #[arg(value_parser=["codex","claude","dsh"])]
+        host: Option<String>,
+        /// Apply configuration to detected clients
+        #[arg(long,conflicts_with_all=["host","dry_run"])]
+        auto: bool,
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
         #[arg(long)]
         apply: bool,
         #[command(flatten)]
         options: wake::Setup,
+    },
+    /// Launch Claude Code with an explicit local development Channel
+    Launch {
+        #[arg(value_parser=["claude"])]
+        host: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
     /// Keep sync running independently of manually opened sessions
     Manager {
@@ -104,7 +117,7 @@ enum Action {
         #[arg(long)]
         lang: Option<String>,
     },
-    /// Manage automatic wake permissions for local Codex sessions
+    /// Manage automatic wake permissions for local sessions
     Wake {
         #[command(subcommand)]
         command: wake::Action,
@@ -350,7 +363,9 @@ fn setup(
     wake::apply(edits)?;
     println!("Reload Codex to activate session_mail.");
     if options.wake || options.cli_wake {
-        println!("Automatic wakes require explicit permission: agent-mail wake allow title:NAME");
+        println!(
+            "Online sessions wake by default. Inspect: agent-mail wake default. Disable one: agent-mail wake deny title:NAME"
+        );
     }
     Ok(())
 }
@@ -379,9 +394,24 @@ fn main() -> Result<()> {
             let code = wake_bridge::cli::run(options, &exe, &db)?;
             std::process::exit(code);
         }
-        Action::Setup { apply, options, .. } => {
-            setup(&exe, custom.as_deref(), &db, apply, &options)
+        Action::Setup {
+            host,
+            apply,
+            auto,
+            options,
+            ..
+        } => {
+            if host.as_deref() == Some("codex") {
+                setup(&exe, custom.as_deref(), &db, apply, &options)
+            } else {
+                ensure!(
+                    !options.wake && !options.cli_wake && !options.disable_cli_wake,
+                    "Use setup codex for Codex flags"
+                );
+                onboarding::configure(&exe, custom.as_deref(), &db, host.as_deref(), auto || apply)
+            }
         }
+        Action::Launch { args, .. } => onboarding::launch(&exe, &data, args),
         Action::Log {
             mailbox,
             follow,

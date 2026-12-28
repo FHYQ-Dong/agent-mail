@@ -209,17 +209,53 @@ fn allowlist_accepts_only_canonical_local_threads_and_is_revocable() {
         )
         .unwrap();
     }
+    let enabled = || {
+        let rows = serde_json::from_slice::<Value>(&invoke(&["list"]).stdout).unwrap();
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["mailbox"] == mailbox)
+            .unwrap()["enabled"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(enabled());
+    assert!(invoke(&["default", "manual"]).status.success());
+    assert!(!enabled());
     assert!(!invoke(&["allow", "title:Same"]).status.success());
     assert!(invoke(&["allow", &mailbox]).status.success());
     let acl = root.join("data/agent-mail.sqlite3.wake.json");
     assert_eq!(
-        serde_json::from_slice::<Value>(&fs::read(&acl).unwrap()).unwrap(),
-        json!([tid])
+        serde_json::from_slice::<Value>(&fs::read(&acl).unwrap()).unwrap()["overrides"][&tid],
+        json!(true)
     );
     let list = serde_json::from_slice::<Value>(&invoke(&["list"]).stdout).unwrap();
     assert_eq!(list.as_array().unwrap().len(), 2);
     assert!(invoke(&["deny", &mailbox]).status.success());
-    assert_eq!(fs::read_to_string(&acl).unwrap(), "[]");
+    assert!(invoke(&["default", "online"]).status.success());
+    assert!(!enabled());
+    assert!(invoke(&["inherit", &mailbox]).status.success());
+    assert!(enabled());
+    assert!(invoke(&["default", "off"]).status.success());
+    assert!(invoke(&["allow", &mailbox]).status.success());
+    assert!(!enabled());
+    for h in ["deepseek", "claude-code"] {
+        let id = Uuid::new_v4().to_string();
+        db.execute(
+            "INSERT INTO sessions VALUES(?,?,'Channel','','[]')",
+            params![id, format!("{h}:test")],
+        )
+        .unwrap();
+        assert!(invoke(&["deny", &id]).status.success());
+        assert!(invoke(&["default", "online"]).status.success());
+        let rows = serde_json::from_slice::<Value>(&invoke(&["list"]).stdout).unwrap();
+        assert!(
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["mailbox"] == id && r["enabled"] == false)
+        );
+    }
     fs::write(&acl, "invalid").unwrap();
     assert!(!invoke(&["allow", &mailbox]).status.success());
     assert_eq!(fs::read_to_string(&acl).unwrap(), "invalid");

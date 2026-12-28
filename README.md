@@ -4,11 +4,11 @@
 
 让 Codex、Claude Code 和 DeepSeek Harness 的会话通过本机邮箱异步收发、回复和确认。Rust 客户端支持 Windows x64、Linux x86_64 / ARM64、macOS Apple Silicon / Intel。运行客户端无需 Python，本机使用不需要 Worker。
 
-## Agent Mail 0.3.4-dev.7
+## Agent Mail 0.3.5
 
-[从源码构建或安装开发包](docs/getting-started.md#install) · [三种宿主的配置样例](examples/README.md) · [终端控制台](docs/tui.md) · [升级与数据备份](docs/scoop.md)
+[安装或从源码构建](docs/getting-started.md#install) · [三种宿主的配置样例](examples/README.md) · [终端控制台](docs/tui.md) · [升级与数据备份](docs/scoop.md)
 
-本分支的 Rust 客户端和 DSH 插件使用 `0.3.4-dev.7`，Python 兼容包按 PEP 440 使用 `0.3.4.dev7`。下载时请核对发行资产与 `agent-mail --version`。公开 Scoop bucket 跟随已发布并校验过的 Windows 发行包，可能落后于源码。
+Rust 客户端、Python 兼容包和 DSH 插件统一使用 `0.3.5`。下载时请核对发行资产与 `agent-mail --version`。公开 Scoop bucket 跟随已发布并校验过的 Windows 发行包，可能落后于源码。
 
 **Windows x64** 在仓库根目录用 PowerShell 7 构建并安装到用户级 Scoop。已有 ZIP 也可以直接解压，保留两个程序和整个 `deepseek` 目录。Linux、macOS 见[分平台安装](docs/scoop.md)。
 
@@ -16,14 +16,17 @@
 ./scripts/package-scoop.ps1
 ./dist/scoop/install-scoop.ps1
 agent-mail --version
+agent-mail setup --auto
 agent-mail tui --lang zh-CN
 ~~~
 
 | 任务 | 当前入口 |
 |---|---|
-| Codex CLI / VS Code | TUI 第 4 页按 C / W 预览，A → Y 应用。重载宿主后，在邮箱页 R → 1 登记，选中目标按 W → A → Y 单独授权。C 还会立即释放已关闭的空闲会话的所有 MCP 连接 |
-| Claude Code | [添加 mail MCP 服务](docs/getting-started.md#cc)。普通工具与交互式 Channel 分别配置 |
-| DeepSeek Harness | [在实际使用的 Profile 加载插件](docs/getting-started.md#dsh)。默认示例随手动打开的会话绑定 |
+| 一键接入 | `agent-mail setup` 预览，`agent-mail setup --auto` 应用。也可按 **4 → F → A → Y**。重载已配置的宿主 |
+| 默认唤醒 | 已接入的在线会话默认开启，可能消耗模型额度。按 **1 → W → D → Y** 单独关闭，**4 → X → Y** 全部暂停 |
+| Codex CLI / VS Code | 自动登记已观察到的本机线程。普通 CLI 需要本机 daemon，可用 `agent-mail codex` 启动独立桥接 |
+| Claude Code | 普通 `claude` 提供手动工具。[主动通知](docs/getting-started.md#cc)使用 `agent-mail launch claude`，需接受宿主的 Channel 提示 |
+| DeepSeek Harness | [自动配置已有交互式 Profile](docs/getting-started.md#dsh)，只绑定已加载的普通会话 |
 | 收发和确认 | [完成一次测试往返](docs/getting-started.md#test)。历史页 P 筛选待确认，A 标记完成，W 请求一次提醒 |
 | 提醒策略和额度 | 邮箱页 S 设置。默认取读或回复后停止提醒，完成后单独 ACK。B 调整 Codex 每会话和全库滚动小时额度，新库默认 10 和 60 |
 | 连接状态和后台同步 | 邮箱页 O 筛选已连接，M 启停 Manager，A 切换登录自启。Manager 不自动打开会话 |

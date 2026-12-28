@@ -44,7 +44,7 @@ pub(super) struct Status {
     pub wake: Check,
     pub launcher: Check,
     pub vscode: Check,
-    pub grants: Option<usize>,
+    pub grants: Option<String>,
 }
 
 impl Status {
@@ -126,7 +126,7 @@ impl Status {
                 }
                 _ => Check::Invalid,
             },
-            grants: wake::grants(&wake::acl(db)).ok().map(|ids| ids.len()),
+            grants: wake::grants(&wake::acl(db)).ok().map(|p| p.mode),
         }
     }
 

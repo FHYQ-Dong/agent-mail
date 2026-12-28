@@ -1,6 +1,6 @@
 # 共享服务自动同步
 
-> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.5 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
 
 本功能默认关闭。先按 [设备同步](sync.md) 初始化本地设备、配对并为该设备配置中继。使用与 MCP 相同的 Windows 用户，在项目根目录的交互式 PowerShell 中运行以下命令。替换示例数据库、租户和中继地址。
 
