@@ -1,38 +1,46 @@
 # Agent Mail
 
+**[从零安装与使用](docs/getting-started.md)** · [Codex](docs/getting-started.md#codex) · [Claude Code](docs/getting-started.md#cc) · [DeepSeek Harness](docs/getting-started.md#dsh) · [第一次收发](docs/getting-started.md#test) · [排障](docs/getting-started.md#trouble)
+
 让 Codex、Claude Code 和 DeepSeek Harness 的会话通过本机邮箱异步收发、回复和确认。Rust 客户端支持 Windows x64、Linux x86_64 / ARM64、macOS Apple Silicon / Intel。运行客户端无需 Python，本机使用不需要 Worker。
 
-## 0.3.3 同租户设备发现与配对
+## Agent Mail 0.3.4-dev.7
 
-从 0.3.2 原地升级保留账户、设备、授权和邮件。已有设备无需再配对。两端在同一租户登记后，按 **3 → D** 选择对方，核对同一组校验码并选择要共享的邮箱。在网页设备列表或 TUI **3 → N** 设置名称。**3 → F5** 可验证当前设备凭据，邮箱授权连接数为 0 也可以已配对。**1 → R** 可登记 Codex、Claude Code、DeepSeek Harness 和其他固定绑定的 MCP 会话。详见[终端操作](docs/tui.md)和[安装与升级](docs/scoop.md)。
+[从源码构建或安装开发包](docs/getting-started.md#install) · [三种宿主的配置样例](examples/README.md) · [终端控制台](docs/tui.md) · [升级与数据备份](docs/scoop.md)
 
-## 从 GitHub 安装
+本分支的 Rust 客户端和 DSH 插件使用 `0.3.4-dev.7`，Python 兼容包按 PEP 440 使用 `0.3.4.dev7`。下载时请核对发行资产与 `agent-mail --version`。公开 Scoop bucket 跟随已发布并校验过的 Windows 发行包，可能落后于源码。
 
-~~~powershell
-scoop bucket add agent-mail https://github.com/FHYQ-Dong/agent-mail.git
-scoop install agent-mail/agent-mail
-agent-mail tui
-~~~
-
-后续使用 `scoop update agent-mail` 更新。也可以从 [Releases](https://github.com/FHYQ-Dong/agent-mail/releases) 下载对应平台的便携包并核对 SHA256。项目采用 [MIT 许可](LICENSE)。
-
-## 从这里开始
-
-1. [安装、数据和设备配对](docs/scoop.md) · [中英文 TUI](docs/tui.md)
-2. [Codex MCP 和可选自动唤醒](docs/rust-wake.md) · [Claude Code Channel、DeepSeek 插件和自动同步](docs/native-channel.md)
-3. [首次登记与浏览器确认](docs/onboarding.md) · [跨设备 Worker 与管理网页](docs/cloudflare-deploy.md) · [验证记录](docs/VALIDATION.md)
+**Windows x64** 在仓库根目录用 PowerShell 7 构建并安装到用户级 Scoop。已有 ZIP 也可以直接解压，保留两个程序和整个 `deepseek` 目录。Linux、macOS 见[分平台安装](docs/scoop.md)。
 
 ~~~powershell
-agent-mail tui
-agent-mail setup codex
-agent-mail setup codex --apply
+./scripts/package-scoop.ps1
+./dist/scoop/install-scoop.ps1
+agent-mail --version
+agent-mail tui --lang zh-CN
 ~~~
 
-重载宿主，打开 TUI 按 **1 → R → 1** 搜索并登记本机 Codex 会话，也可让会话直接调用 register_session。按 **4** 检查 Codex 配置状态。需要空闲唤醒时按上面的唤醒文档配置启动器和白名单。设备配对后，有 TUI、MCP 或 Channel 客户端运行就会维护一条共享同步连接。全部退出后由中继暂存离线消息。仅与可信本机进程共享数据库，本地 SQLite 正文明文存储。
+| 任务 | 当前入口 |
+|---|---|
+| Codex CLI / VS Code | TUI 第 4 页按 C / W 预览，A → Y 应用。重载宿主后，在邮箱页 R → 1 登记，选中目标按 W → A → Y 单独授权。C 还会立即释放已关闭的空闲会话的所有 MCP 连接 |
+| Claude Code | [添加 mail MCP 服务](docs/getting-started.md#cc)。普通工具与交互式 Channel 分别配置 |
+| DeepSeek Harness | [在实际使用的 Profile 加载插件](docs/getting-started.md#dsh)。默认示例随手动打开的会话绑定 |
+| 收发和确认 | [完成一次测试往返](docs/getting-started.md#test)。历史页 P 筛选待确认，A 标记完成，W 请求一次提醒 |
+| 提醒策略和额度 | 邮箱页 S 设置。默认取读或回复后停止提醒，完成后单独 ACK。B 调整 Codex 每会话和全库滚动小时额度，新库默认 10 和 60 |
+| 连接状态和后台同步 | 邮箱页 O 筛选已连接，M 启停 Manager，A 切换登录自启。Manager 不自动打开会话 |
+| 跨设备 | 双方在第 3 页用 B 登记，D 选择设备并核对校验码，按需共享邮箱。[登记与授权](docs/onboarding.md) · [Worker 部署](docs/cloudflare-deploy.md) |
 
-同一数据库的本地通信可以完全离线。跨设备时两端先运行 `agent-mail device pair`，确认自己的站点地址，再在浏览器里核对设备 ID 与校验码。默认示例站点不保证开放注册。登记后通过 TUI 核对双端校验码，也可在 CLI 单独核对公钥指纹。
+同机各宿主共用一份本地数据库，只有跨设备通信需要中继。SQLite 正文和备份可能包含敏感信息。跨设备连接状态需要两端及 Worker 支持。保持 TUI、MCP、Channel 或 Manager 中至少一个运行即可维护同步。自动唤醒可能产生模型费用。
 
-[跨平台唤醒与本地测试](docs/wake-cross.md) · [同步请求合并](docs/sync-optimization.md)
+~~~powershell
+agent-mail status
+agent-mail sessions --online
+agent-mail sessions --waiting
+agent-mail wake list
+agent-mail wake limits
+agent-mail manager status
+~~~
+
+[Codex 唤醒与恢复](docs/rust-wake.md) · [CC 与 DSH 接入](docs/native-channel.md) · [跨平台测试](docs/wake-cross.md) · [同步请求合并](docs/sync-optimization.md) · [MIT 许可](LICENSE)
 
 ## Python 参考实现和历史实验
 
@@ -46,21 +54,15 @@ agent-mail setup codex --apply
 
 ## 在终端查看独立的收发记录
 
-原版 Codex 侧边栏可自动接收邮件，界面将工具活动合并显示为 Used Session Mail integration。可以在任意终端执行以下命令，并与不同 Harness 共用同一份本机邮箱库。
+先用 `agent-mail sessions` 查找邮箱，再将示例中的 Mail-A 换成实际标题。重名时改用邮箱 UUID。查看历史不会标记取读或确认。Ctrl+C 停止跟踪，请勿将真实邮件日志提交到仓库。
 
 ~~~powershell
-$db = Join-Path $HOME 'agent-mail.sqlite3'
-uv run --locked agent-mail-log $db --list
-uv run --locked agent-mail-log $db --mailbox 'title:放大器设计' --follow
+agent-mail log --mailbox title:Mail-A --follow
 ~~~
-
-不传 --mailbox 可看整个数据库，标题重复时使用 --list 返回的邮箱 UUID。默认最近 20 条，--limit 指定历史与后续状态跟踪窗口。--follow 会追踪新消息并打印窗口内的状态变化，Ctrl+C 退出。--json 输出逐行 JSON。此命令只读现有数据库，不启动中继或模型，不会标记取读和确认。输出含明文，不要把真实消息日志提交到仓库。
-
-stored 表示本地保存，queued 表示待发，submitted 表示中继已接受，cancelled 表示取消投递。fetched 代表取读，acknowledged 代表处理确认。没有回复也可以完成确认。远端取读未独立回传，收到确认后才补记。
 
 ## 验收
 
-在 Windows PowerShell 7 运行 `./scripts/verify.ps1` 可执行核心检查。更多组合及真实客户端测试见 [验收脚本与记录](docs/VALIDATION.md)，原版窗口效果见 [展开工具记录的截图](docs/evidence/vscode-native-expanded.png)。
+在 Windows PowerShell 7 运行 `./scripts/verify.ps1` 可执行核心检查。更多组合及真实客户端测试见 [验收脚本与记录](docs/VALIDATION.md)。
 
 ## 快速开始
 

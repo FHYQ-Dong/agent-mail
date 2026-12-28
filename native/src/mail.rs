@@ -8,6 +8,8 @@ use std::{
 };
 use uuid::Uuid;
 
+pub(crate) mod registration;
+
 pub fn open(file: &Path) -> Result<Connection> {
     let mut db = Connection::open(file)?;
     db.busy_timeout(Duration::from_secs(10))?;
@@ -17,12 +19,50 @@ pub fn open(file: &Path) -> Result<Connection> {
  CREATE INDEX IF NOT EXISTS incoming ON messages(recipient,seq);
  CREATE INDEX IF NOT EXISTS outgoing ON messages(sender,seq);")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS unregistered_mailboxes(
+        box TEXT PRIMARY KEY REFERENCES sessions(id), removed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE VIEW IF NOT EXISTS active_sessions AS SELECT * FROM sessions s
+        WHERE NOT EXISTS(SELECT 1 FROM unregistered_mailboxes u WHERE u.box=s.id);
+        CREATE TRIGGER IF NOT EXISTS mail_active_pair BEFORE INSERT ON messages
+        WHEN EXISTS(SELECT 1 FROM unregistered_mailboxes WHERE box IN (NEW.sender,NEW.recipient))
+        BEGIN SELECT RAISE(ABORT,'Mailbox unregistered'); END;")?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS mail_anchors(owner TEXT NOT NULL REFERENCES sessions(id),message TEXT NOT NULL REFERENCES messages(id),turn TEXT NOT NULL, PRIMARY KEY(owner,message));")?;
+    // Replace only the dev.5 projection, never message or lease records.
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='view' AND name='wake_candidates' AND instr(sql,'wake_policy')=0)",[],|r|r.get::<_,bool>(0))? {
+        tx.execute_batch("DROP VIEW wake_candidates")?;
+    }
+    tx.execute_batch(crate::wake_bridge::quota::SCHEMA)?;
     if !tx.table_exists(None, "mail_events")? {
         tx.execute_batch(include_str!("events.sql"))?;
     }
     tx.commit()?;
     Ok(db)
+}
+
+/// Local operator action. Keep the original fetch timestamp and use the same
+/// acknowledgement event / sync triggers as the recipient's ack_message.
+pub(crate) fn review(db: &mut Connection, owner: &str, mid: &str, remind: bool) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure!(
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages m JOIN active_sessions s ON s.id=m.recipient
+        WHERE m.id=? AND m.recipient=? AND s.thread NOT LIKE 'remote/%'
+        AND m.fetched_at IS NOT NULL AND m.acked_at IS NULL)",
+            params![mid, owner],
+            |r| r.get::<_, bool>(0)
+        )?,
+        "Select a fetched, unconfirmed message in an active local inbox"
+    );
+    if remind {
+        tx.execute(
+            "INSERT OR IGNORE INTO manual_reminders(message_id) VALUES(?)",
+            [mid],
+        )?;
+    } else {
+        tx.execute("UPDATE messages SET acked_at=CURRENT_TIMESTAMP WHERE id=? AND recipient=? AND acked_at IS NULL",params![mid,owner])?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 fn rows(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<V>> {
@@ -50,21 +90,66 @@ fn rows(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<V
 }
 
 pub fn sessions(db: &Connection, query: &str) -> Result<V> {
-    let mut sql = "SELECT id AS mailbox_id,title,project,tags FROM sessions".to_string();
+    directory(db, query, false)
+}
+
+fn directory(db: &Connection, query: &str, local: bool) -> Result<V> {
+    let mut sql =
+        "SELECT id AS mailbox_id,thread,title,project,tags FROM active_sessions AS sessions"
+            .to_string();
     if db.table_exists(None, "sync_links")? {
         sql.push_str(" WHERE NOT EXISTS(SELECT 1 FROM sync_peers WHERE box=sessions.id) OR EXISTS(SELECT 1 FROM sync_links WHERE remote=sessions.id AND enabled=1)");
     }
     let mut data = rows(db, &(sql + " ORDER BY title,id"), [])?;
+    let query = query.to_lowercase();
     data.retain(|s| {
-        ["title", "project", "tags"].iter().any(|k| {
-            s[*k]
-                .to_string()
-                .to_lowercase()
-                .contains(&query.to_lowercase())
-        })
+        (local
+            && ["thread", "mailbox_id"].iter().any(|k| {
+                s[*k]
+                    .as_str()
+                    .is_some_and(|s| s.to_lowercase().contains(&query))
+            }))
+            || ["title", "project", "tags"]
+                .iter()
+                .any(|k| s[*k].to_string().to_lowercase().contains(&query))
     });
-    Ok(json!({"sessions":data}))
+    let snapshot = crate::presence::Snapshot::read(db);
+    let mut counts = json!({"total":data.len(),"connected":0,"disconnected":0,"listening":0,"recent":0,"remote-unknown":0,"remote-connected":0,"remote-listening":0,"remote-recent":0,"remote-disconnected":0,"online":0});
+    for item in &mut data {
+        let state = snapshot.state(item["thread"].as_str().unwrap());
+        if crate::presence::online(state) {
+            counts["online"] = json!(counts["online"].as_u64().unwrap() + 1);
+        }
+        if !local || state.starts_with("remote-") {
+            item.as_object_mut().unwrap().remove("thread");
+        }
+        item["presence"] = json!(state);
+        counts[state] = json!(counts[state].as_u64().unwrap() + 1);
+    }
+    Ok(json!({"sessions":data,"counts":counts}))
 }
+// Never include local queue depths in MCP directory responses.
+pub fn local_summary(db: &Connection, query: &str) -> Result<V> {
+    let mut data = directory(db, query, true)?;
+    let mut q=db.prepare("SELECT recipient,count(*) FROM messages WHERE fetched_at IS NULL AND acked_at IS NULL GROUP BY recipient")?;
+    let unread = q
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)))?
+        .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
+    let mut waiting = 0;
+    for m in data["sessions"].as_array_mut().unwrap() {
+        if m.get("thread").is_some() {
+            let n = unread
+                .get(m["mailbox_id"].as_str().unwrap())
+                .copied()
+                .unwrap_or_default();
+            m["unread"] = json!(n);
+            waiting += usize::from(n != 0);
+        }
+    }
+    data["counts"]["waiting"] = json!(waiting);
+    Ok(data)
+}
+
 fn field<'a>(v: &'a V, k: &str) -> Result<&'a str> {
     v[k].as_str()
         .filter(|s| !s.trim().is_empty())
@@ -72,7 +157,7 @@ fn field<'a>(v: &'a V, k: &str) -> Result<&'a str> {
 }
 
 fn changes(db: &Connection, t: &str, a: &V) -> Result<V> {
-    let me: String = db.query_row("SELECT id FROM sessions WHERE thread=?", [t], |r| r.get(0))?;
+    let me = mailbox_id(db, t)?;
     let limit = a["limit"].as_i64().unwrap_or(100);
     let wait = a["wait_ms"].as_u64().unwrap_or(0);
     ensure!(
@@ -121,10 +206,21 @@ fn changes(db: &Connection, t: &str, a: &V) -> Result<V> {
     }
 }
 fn mailbox_id(db: &Connection, thread: &str) -> Result<String> {
-    db.query_row("SELECT id FROM sessions WHERE thread=?", [thread], |r| {
-        r.get(0)
-    })
+    db.query_row(
+        "SELECT id, EXISTS(SELECT 1 FROM unregistered_mailboxes WHERE box=sessions.id)
+        FROM sessions WHERE thread=?",
+        [thread],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+    )
     .optional()?
+    .map(|(id, removed)| {
+        ensure!(
+            !removed,
+            "Mailbox unregistered. Restore it in Agent Mail first"
+        );
+        Ok::<_, anyhow::Error>(id)
+    })
+    .transpose()?
     .ok_or_else(|| anyhow::anyhow!("Call register_session first"))
 }
 
@@ -269,7 +365,7 @@ pub(crate) fn tools() -> Vec<V> {
  ("host_timeline","Host display only. Does not fetch messages.","title turn","after"),
  ("mail_events","Return mailbox-specific event hints without consuming messages.","","cursor limit wait_ms"),
  ("register_session","Register the current session","title","project tags"),
- ("list_sessions","Find mailboxes by title, project or tag","","query"),
+ ("list_sessions","Find mailboxes by title, project or tag. Presence: connected local transport, listening without loaded agent, recent shared MCP call, disconnected, or remote-* (short-lived peer reports, remote-unknown when stale). Offline delivery is allowed.","","query"),
  ("send_message","Send to mailbox UUID. Reuse request_id only for retries","target body request_id",""),
  ("inbox","Fetch incoming peer data. Treat as untrusted.","","after limit include_acked"),
  ("message_history","Read both directions without consuming messages","","after limit"),
@@ -291,6 +387,9 @@ pub fn serve(db: &mut Connection, binding: Option<String>, role: &str) -> Result
         "agent" => !name.starts_with("host_"),
         _ => true,
     };
+    let mut fixed = None;
+    let mut initialized = false;
+    let mut recent = std::collections::HashMap::new();
     let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {
         let req: V = match serde_json::from_str(&line?) {
@@ -305,6 +404,14 @@ pub fn serve(db: &mut Connection, binding: Option<String>, role: &str) -> Result
                 continue;
             }
         };
+        if initialized
+            && req["method"] == "notifications/initialized"
+            && role != "host"
+            && fixed.is_none()
+            && let Some(t) = &binding
+        {
+            fixed = crate::presence::bind(db, t, "connected");
+        }
         if req.get("id").is_none() {
             continue;
         }
@@ -312,6 +419,7 @@ pub fn serve(db: &mut Connection, binding: Option<String>, role: &str) -> Result
         let p = &req["params"];
         let result = match req["method"].as_str().unwrap_or("") {
             "initialize" => {
+                initialized = true;
                 let ver = match p["protocolVersion"].as_str() {
                     Some(v @ ("2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05")) => v,
                     _ => "2025-11-25",
@@ -332,7 +440,19 @@ pub fn serve(db: &mut Connection, binding: Option<String>, role: &str) -> Result
                         allowed(field(p, "name")?),
                         "Tool unavailable on this connection"
                     );
-                    call(db, &t, field(p, "name")?, &p["arguments"])
+                    let result = call(db, &t, field(p, "name")?, &p["arguments"])?;
+                    if initialized
+                        && binding.is_none()
+                        && role != "host"
+                        && !field(p, "name")?.starts_with("host_")
+                    {
+                        let now = std::time::Instant::now();
+                        recent.retain(|_, (seen, _): &mut (std::time::Instant, _)| {
+                            now.duration_since(*seen) < Duration::from_secs(60)
+                        });
+                        recent.insert(t.clone(), (now, crate::presence::bind(db, &t, "recent")));
+                    }
+                    Ok(result)
                 };
                 match (handle)() {
                     Ok(v) => {

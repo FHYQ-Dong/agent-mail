@@ -1,5 +1,25 @@
 # Claude Code 和 Codex 双端验收
 
+> 验收记录，测试版本和结果按当时环境保留。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+
+## 两个 Claude Code 经 Docker 中转
+
+2026-12-27 在 Docker Desktop Linux x64 使用两个独立的 Claude Code 2.1.358 客户端、Python Agent Mail 适配器和第三个 workerd 中转容器。两张内部网络只有中转同时接入。每端单独生成设备身份，使用独立数据卷和回环 Messages API 模拟服务。测试不挂载个人配置，不需要真实 API 密钥。仅挂载可信的 Linux x64 可执行文件。
+
+从仓库根目录执行。已有 agent-mail-lab:local 和 agent-mail-codex-lab:local 镜像时跳过前两行。将 $cc 指向官方 npm 包 @anthropic-ai/claude-code-linux-x64@2.1.358 中解出的 package/claude，Windows 版 claude.exe 不能用于 Linux 容器。
+
+~~~powershell
+uv run --locked python docker/build.py
+uv run --locked python docker/build_codex.py
+uv run --locked python docker/lab.py --claude $cc
+uv run --locked python docker/lab.py --claude $cc --idle
+~~~
+
+- 普通模式下，Alice 用 list_sessions 发现 Bob 并发送随机字符串。Bob 的测试进程等本地来信后启动 claude -p，依次执行 inbox、read_message、reply_message、ack_message。Alice 的模拟服务等本地回信出现，再让客户端查询 inbox 并确认。两端各 5 次模型请求，各观察到 2 个 mail 事件。两份历史中的问题、回信关联与双向确认均通过，待发、隔离和延迟队列已检查。
+- --idle 让 Bob 提前完成一轮预热，保持 -p 的 stream-json 输入流打开，启用开发 Channel。收到本地来信后等 8 秒，没有新模型请求才输入 Check inbox。两次均观察到 pipe_written=True、channel_tag=False、extra_prompt=True。请求数不含预热。PASS verify 表示邮件往返与确认成功，自动唤醒需另看这三个字段。
+
+模拟服务按脚本返回 SSE 工具调用。此测试不覆盖在线模型判断、Rust 原生通道或交互式终端。离线环境没有真实 Anthropic 认证，无法据此判定已登录环境的 [Channel 行为](https://code.claude.com/docs/en/channels)。
+
 Windows 运行环境为 Claude Code 2.1.358、Codex CLI 0.180.0。探针使用临时目录、临时邮箱、本机模拟模型和一次性会话 UUID。两端执行的工具调用由测试用例决定，未使用在线模型或个人登录。不要把探针中的自动工具许可复制到日常会话中。
 
 ## 可重复运行的非交互式回归

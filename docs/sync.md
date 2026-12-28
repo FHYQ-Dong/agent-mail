@@ -1,5 +1,7 @@
 # 加密设备同步原型
 
+> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+
 > Python 历史实现与本地测试。新安装使用 [Rust 指南](scoop.md) 和 [管理版 Worker](cloudflare-deploy.md)。
 
 当前可在本机以两个独立数据库验证。Worker 尚未公开部署。接入线上前需评审访问控制、密钥生命周期、客户端故障恢复和存储上限。不要暴露本机 MCP 或复制明文 SQLite 到共享盘。

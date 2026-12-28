@@ -39,10 +39,11 @@ def certificate():
 
 
 UPGRADES = Counter()
+BY_DEVICE = Counter()
 
 
 async def proxy(reader, writer):
-    UPGRADES["tls"] += 1
+    UPGRADES["tls" if writer.get_extra_info("ssl_object") else "plain"] += 1
     remote, connection = await asyncio.open_connection("127.0.0.1", 8787)
 
     async def copy(source, dest):
@@ -56,6 +57,7 @@ async def proxy(reader, writer):
                         UPGRADES["events"] += 1
                     if data.startswith(b"HTTP/1.1 101 "):
                         UPGRADES["upgraded"] += 1
+                        BY_DEVICE[writer.get_extra_info("peername")[0]] += 1
                     first = False
                 dest.write(data)
                 await dest.drain()
@@ -65,7 +67,7 @@ async def proxy(reader, writer):
     await asyncio.gather(copy(reader, connection), copy(remote, writer), return_exceptions=True)
 
 
-async def relay():
+async def relay(managed=None):
     from worker.probe import CONFIG
 
     users = json.loads(input())
@@ -73,6 +75,8 @@ async def relay():
     for filename in ("fixture.mjs", "queue.mjs", "relay.mjs"):
         Path(filename).write_bytes(Path("/app/worker", filename).read_bytes())
     config = CONFIG.replace("PORT", "8787").replace("REGISTRY", json.dumps(json.dumps(users)))
+    if managed:
+        config = managed(config, users)
     Path("config.capnp").write_text(config)
     if not Path("cert.pem").exists():
         certificate()
@@ -80,6 +84,7 @@ async def relay():
     tls.load_cert_chain("cert.pem", "key.pem")
     proc = await asyncio.create_subprocess_exec("workerd", "serve", "config.capnp",
                                                 stdin=asyncio.subprocess.DEVNULL)
+    plain = None
     try:
         for _ in range(100):
             try:
@@ -91,21 +96,33 @@ async def relay():
         else:
             raise TimeoutError("workerd did not start")
         server = await asyncio.start_server(proxy, "0.0.0.0", 8443, ssl=tls)
+        if os.environ.get("LAB_LOOPBACK_BRIDGE") == "1":
+            plain = await asyncio.start_server(proxy, "0.0.0.0", 8081)
         async with server:
             report(Path("cert.pem").read_text())
             command = json.loads(await asyncio.to_thread(input))
-            while command[0] in ("direct", "metrics"):
-                if command[0] == "direct":
+            while command[0] in ("direct", "metrics") or (managed and command[0] == "enroll"):
+                if command[0] == "enroll":
+                    from dsh_native import issue
+
+                    report(await asyncio.to_thread(issue, users, command[1]))
+                elif command[0] == "direct":
                     from observe import handshakes
 
                     report(await asyncio.to_thread(handshakes, "ws://127.0.0.1:8787", *command[1]))
                 else:
-                    report(dict(UPGRADES))
+                    metrics = dict(UPGRADES)
+                    if managed:
+                        metrics["per_device"] = sorted(BY_DEVICE.values())
+                    report(metrics)
                 command = json.loads(await asyncio.to_thread(input))
             if command[0] == "outage":
                 proc.kill()
                 await proc.wait()
     finally:
+        if plain is not None:
+            plain.close()
+            await plain.wait_closed()
         if proc.returncode is None:
             proc.terminate()
         try:

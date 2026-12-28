@@ -20,6 +20,9 @@ use tungstenite::{
     stream::MaybeTlsStream,
 };
 
+mod network;
+pub(crate) use network::status as network_status;
+
 const TICK: Duration = Duration::from_millis(250);
 const RETRY: Duration = Duration::from_secs(2);
 const FALLBACK: Duration = Duration::from_secs(5);
@@ -58,12 +61,20 @@ impl Drop for Guard {
     }
 }
 
-pub fn start(path: &Path) -> Guard {
-    let path = path.to_owned();
+pub(crate) fn background(job: impl FnOnce(Arc<AtomicBool>) + Send + 'static) -> Guard {
     let stop = Arc::new(AtomicBool::new(false));
     let owner_stop = stop.clone();
     let (tx, done) = mpsc::channel();
     thread::spawn(move || {
+        job(owner_stop);
+        let _ = tx.send(());
+    });
+    Guard { stop, done }
+}
+
+pub fn start(path: &Path) -> Guard {
+    let path = path.to_owned();
+    background(move |owner_stop| {
         let config = side(&path, ".sync.device");
         while !owner_stop.load(Ordering::Acquire) {
             if config.is_file()
@@ -71,6 +82,7 @@ pub fn start(path: &Path) -> Guard {
             {
                 // A replaced or deleted config stops watch before acquiring a new one.
                 if crate::device::sync::watch(&path, &owner_stop).is_err() {
+                    let _failed = network::mark(&path, "config-error");
                     // Never print server content, web credentials or logs on MCP stdout.
                     wait_until(&owner_stop, RETRY);
                     continue;
@@ -78,12 +90,10 @@ pub fn start(path: &Path) -> Guard {
             }
             wait_until(&owner_stop, TICK);
         }
-        let _ = tx.send(());
-    });
-    Guard { stop, done }
+    })
 }
 
-fn wait_until(cancel: &AtomicBool, delay: Duration) {
+pub(crate) fn wait_until(cancel: &AtomicBool, delay: Duration) {
     let end = Instant::now() + delay;
     while !cancel.load(Ordering::Acquire) {
         let left = end.saturating_duration_since(Instant::now());
@@ -272,9 +282,13 @@ pub(crate) fn reconcile(
     auth: &str,
     stopped: &dyn Fn() -> bool,
     quiet: bool,
+    mut presence_due: impl FnMut(&Connection) -> bool,
     mut exchange: impl FnMut(&mut Connection) -> Result<bool>,
 ) -> Result<()> {
     let signal = Hints::default();
+    let mut reporter = network::Reporter::new(db);
+    let mut state = "connecting";
+    reporter.show(state);
     thread::scope(|scope| {
         let mut started = false;
         let mut revision = None;
@@ -297,9 +311,11 @@ pub(crate) fn reconcile(
                     || revision.is_none()
                     || current != revision
                     || last.elapsed() >= interval
+                    || presence_due(db)
                 {
                     match exchange(db) {
                         Ok(more) => {
+                            state = "http";
                             last = Instant::now();
                             revision = current;
                             backoff = RETRY;
@@ -311,7 +327,8 @@ pub(crate) fn reconcile(
                                 scope.spawn(|| push(origin, auth, &signal));
                             }
                         }
-                        Err(_) => {
+                        Err(error) => {
+                            state = network::failure(&error);
                             if !quiet {
                                 eprintln!("Sync unavailable, retrying in {}s", backoff.as_secs());
                             }
@@ -322,6 +339,13 @@ pub(crate) fn reconcile(
                     }
                 }
             }
+            reporter.show(
+                if state == "http" && signal.online.load(Ordering::Acquire) {
+                    "websocket"
+                } else {
+                    state
+                },
+            );
             thread::sleep(TICK);
         }
         signal.stop.store(true, Ordering::Release);

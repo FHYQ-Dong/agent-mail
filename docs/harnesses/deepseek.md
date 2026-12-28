@@ -1,5 +1,7 @@
 # DeepSeek 接入调研
 
+> 历史调研，以下结论对应当时的宿主和测试环境。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](../getting-started.md)和[配置样例](../../examples/README.md)。
+
 > 本文保留初期调研，后续实现与运行验证见 [适配器接入](../adapters.md)。
 
 优先适配官方 [DeepSeek Harness（DSH）](https://www.deepseek.com/zh/harness/) 的 Web profile。它有会话、收件箱和插件机制，值得先做免修改宿主的原型。以下为公开资料核对，未安装 DSH 或调用在线模型。DSH 仍在预览期，原型应记录上游版本、profile 和插件版本。

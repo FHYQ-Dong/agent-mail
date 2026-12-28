@@ -44,7 +44,15 @@ impl Page {
         [Self::Sessions, Self::History, Self::Devices, Self::Setup][i % 4]
     }
 }
+fn parse_limits(input: &str) -> Option<(u8, u32)> {
+    let mut parts = input.split_whitespace();
+    let session = parts.next()?.parse::<u8>().ok()?;
+    let global = parts.next()?.parse::<u32>().ok()?;
+    (session <= 10 && parts.next().is_none()).then_some((session, global))
+}
 enum Prompt {
+    Settings(u8, u16),
+    Limits,
     Search,
     DeviceName(crate::device::profile::Enrollment),
     SaveName(crate::device::profile::Enrollment, String),
@@ -55,30 +63,88 @@ enum Prompt {
     Wake(String, String),
     Confirm(&'static str, Operation),
 }
+#[derive(Clone, Copy)]
+enum SetupMode {
+    Mcp,
+    Ide,
+    Cli,
+    DisableCli,
+}
 enum Operation {
-    Preview(bool),
-    Apply(bool),
+    Policy(u8, u16),
+    Review {
+        owner: String,
+        mid: String,
+        peer: String,
+        remind: bool,
+    },
+    Limits(String, String),
+    Manager(bool),
+    Autostart(crate::autostart::Entry, bool),
+    Preview(SetupMode),
+    Apply(SetupMode),
     Init,
     Browser(String),
     Pair(String, String, String),
     Sync,
     Wake(bool, String),
+    Mailbox {
+        restore: bool,
+        id: String,
+        title: String,
+    },
 }
 impl Operation {
     fn args(&self) -> Vec<&str> {
         match self {
-            Self::Preview(false) => vec!["setup", "codex"],
-            Self::Preview(true) => vec!["setup", "codex", "--wake"],
-            Self::Apply(false) => vec!["setup", "codex", "--apply"],
-            Self::Apply(true) => vec!["setup", "codex", "--wake", "--apply"],
+            Self::Preview(mode) | Self::Apply(mode) => {
+                let mut args = vec!["setup", "codex"];
+                match mode {
+                    SetupMode::Mcp => (),
+                    SetupMode::Ide => args.push("--wake"),
+                    SetupMode::Cli => args.extend(["--cli-wake", "--unload-now"]),
+                    SetupMode::DisableCli => args.push("--disable-cli-wake"),
+                }
+                if matches!(self, Self::Apply(_)) {
+                    args.push("--apply");
+                }
+                args
+            }
+            Self::Limits(s, g) => vec!["wake", "limits", "--session", s, "--global", g],
+            Self::Policy(..) | Self::Review { .. } | Self::Autostart(..) => vec![],
+            Self::Manager(start) => vec!["manager", if *start { "start" } else { "stop" }],
             Self::Init => vec!["device", "init"],
             Self::Browser(url) => vec!["device", "pair", "--url", url],
             Self::Pair(url, tenant, _) => vec!["device", "pair", "--url", url, "--tenant", tenant],
             Self::Sync => vec!["sync"],
             Self::Wake(enabled, id) => vec!["wake", if *enabled { "allow" } else { "deny" }, id],
+            Self::Mailbox { restore, id, .. } => vec![
+                "mailbox",
+                if *restore { "restore" } else { "remove" },
+                id,
+                "--yes",
+            ],
         }
     }
     fn execute(&self, db: &Path) -> Result<String> {
+        if let Self::Policy(mode, minutes) = self {
+            crate::mail::open(db)?.execute(
+                "INSERT OR REPLACE INTO wake_policy(singleton,mode,minutes) VALUES(1,?,?)",
+                rusqlite::params![mode, minutes],
+            )?;
+            return Ok(String::new());
+        }
+        if let Self::Review {
+            owner, mid, remind, ..
+        } = self
+        {
+            crate::mail::review(&mut crate::mail::open(db)?, owner, mid, *remind)?;
+            return Ok(String::new());
+        }
+        if let Self::Autostart(entry, enable) = self {
+            entry.apply(*enable)?;
+            return Ok(String::new());
+        }
         let mut command = Command::new(env::current_exe()?);
         let folder = db.parent().context("Missing data folder")?;
         let default = crate::executable()?
@@ -119,6 +185,9 @@ struct Approval {
     cancel: Arc<AtomicBool>,
 }
 struct App {
+    network: &'static str,
+    manager: Option<bool>,
+    autostart: Option<bool>,
     db: PathBuf,
     model: Model,
     lang: Messages,
@@ -129,7 +198,7 @@ struct App {
     registration: Option<register::Registration>,
     prompt: Option<Prompt>,
     input: String,
-    preview: Option<bool>,
+    preview: Option<SetupMode>,
     report: String,
     report_scroll: u16,
     pending: Option<mpsc::Receiver<(Operation, Result<String>)>>,
@@ -138,6 +207,9 @@ struct App {
 impl App {
     fn new(db: &Path, lang: Messages) -> Result<Self> {
         Ok(Self {
+            network: crate::daemon::network_status(db),
+            manager: crate::manager::running(db).ok(),
+            autostart: crate::autostart::configured(db).ok(),
             db: db.into(),
             model: Model::new(db)?,
             lang,
@@ -159,6 +231,9 @@ impl App {
         self.lang.t(id)
     }
     fn refresh(&mut self) -> Result<()> {
+        self.network = crate::daemon::network_status(&self.db);
+        self.manager = crate::manager::running(&self.db).ok();
+        self.autostart = crate::autostart::configured(&self.db).ok();
         if self.page == Page::Setup {
             self.setup = status::Status::inspect(&self.db);
         }
@@ -243,7 +318,18 @@ impl App {
                 Ok(out) => match op {
                     Operation::Preview(wake) => {
                         self.preview = Some(wake);
-                        format!("{}\n{out}", self.t("preview"))
+                        let note = if matches!(wake, SetupMode::Cli) {
+                            self.t("setup-unload")
+                        } else {
+                            String::new()
+                        };
+                        format!("{}\n{note}\n{out}", self.t("preview"))
+                    }
+                    Operation::Autostart(_, enabled) => {
+                        self.t(if enabled { "login-on" } else { "login-off" })
+                    }
+                    Operation::Policy(..) | Operation::Manager(_) | Operation::Limits(..) => {
+                        self.t("updated")
                     }
                     Operation::Apply(_) => self.t("applied"),
                     Operation::Init => format!(
@@ -253,7 +339,15 @@ impl App {
                     ),
                     Operation::Pair(..) | Operation::Browser(_) => self.t("enrolled"),
                     Operation::Sync => format!("{}\n{out}", self.t("synced")),
+                    Operation::Review { remind, .. } => self.t(if remind {
+                        "review-scheduled"
+                    } else {
+                        "review-done"
+                    }),
                     Operation::Wake(..) => self.t("updated"),
+                    Operation::Mailbox { restore, .. } => {
+                        self.t(if restore { "restored" } else { "unregistered" })
+                    }
                 },
             };
             self.refresh()?;
@@ -276,6 +370,7 @@ impl App {
             self.prompt,
             Some(
                 Prompt::Search
+                    | Prompt::Limits
                     | Prompt::DeviceName(_)
                     | Prompt::Url
                     | Prompt::BrowserUrl
@@ -340,6 +435,15 @@ impl App {
                 if matches!(self.prompt, Some(Prompt::DeviceName(_)))
                     && !crate::device::profile::valid_name(&self.input)
                 {
+                    return Ok(());
+                }
+                if matches!(self.prompt, Some(Prompt::Limits)) {
+                    if let Some((s, g)) = parse_limits(&self.input) {
+                        self.enter(Prompt::Confirm(
+                            "quota-save",
+                            Operation::Limits(s.to_string(), g.to_string()),
+                        ));
+                    }
                     return Ok(());
                 }
                 let value = std::mem::take(&mut self.input).trim().to_owned();
@@ -417,6 +521,8 @@ impl App {
                 register::Outcome::Selected(id) => {
                     self.registration = None;
                     self.model.query.clear();
+                    self.model.removed = false;
+                    self.model.online_only = false;
                     self.model.refresh()?;
                     if let Some(i) = self.model.boxes.iter().position(|m| m.id == id) {
                         self.model.select(i)?;
@@ -427,8 +533,31 @@ impl App {
             }
             return Ok(false);
         }
+        if let Some(Prompt::Settings(mode, minutes)) = &mut self.prompt {
+            if key.kind != KeyEventKind::Press {
+                return Ok(false);
+            }
+            match key.code {
+                Esc => self.prompt = None,
+                Char(c @ '1'..='3') => *mode = c as u8 - b'0',
+                Up => *mode = if *mode == 1 { 3 } else { *mode - 1 },
+                Down => *mode = *mode % 3 + 1,
+                Right | Char('+') if *mode != 1 => *minutes = (*minutes * 2).min(120),
+                Left | Char('-') if *mode != 1 => *minutes = (*minutes / 2).max(15),
+                Enter => {
+                    let op = Operation::Policy(*mode, *minutes);
+                    self.enter(Prompt::Confirm("policy-save", op));
+                }
+                Char('b' | 'B' | 'w' | 'W' | 'a' | 'A' | 'm' | 'M') => {
+                    self.prompt = None;
+                    return self.key(key);
+                }
+                _ => (),
+            }
+            return Ok(false);
+        }
         if self.prompt.is_some() {
-            if matches!(self.prompt, Some(Prompt::DeviceName(_)))
+            if matches!(self.prompt, Some(Prompt::DeviceName(_) | Prompt::Limits))
                 && key.code == Char('u')
                 && key.modifiers.contains(KeyModifiers::CONTROL)
             {
@@ -478,15 +607,99 @@ impl App {
                 }
             }
             _ => match (current, code) {
+                (Page::Sessions, Char('a' | 'A')) if key.kind == KeyEventKind::Press => {
+                    let entry = crate::autostart::Entry::current(&self.db)?;
+                    let enable = !entry.present()?;
+                    self.enter(Prompt::Confirm(
+                        if enable {
+                            "login-enable"
+                        } else {
+                            "login-disable"
+                        },
+                        Operation::Autostart(entry, enable),
+                    ));
+                }
+                (Page::Sessions, Char('m' | 'M')) if key.kind == KeyEventKind::Press => {
+                    let start = !crate::manager::running(&self.db)?;
+                    self.enter(Prompt::Confirm(
+                        if start {
+                            "manager-start"
+                        } else {
+                            "manager-stop"
+                        },
+                        Operation::Manager(start),
+                    ));
+                }
+                (Page::Sessions, Char('s')) if key.kind == KeyEventKind::Press => {
+                    self.enter(Prompt::Settings(self.model.policy.0, self.model.policy.1));
+                }
+                (Page::Sessions, Char('b')) if key.kind == KeyEventKind::Press => {
+                    self.enter(Prompt::Limits);
+                    if let Some((s, g)) = self.model.limits {
+                        self.input = format!("{s} {g}");
+                    }
+                }
                 (Page::Sessions, Char('/')) => {
                     self.enter(Prompt::Search);
                     self.input = self.model.query.clone()
                 }
+                (Page::Sessions, Char('o'))
+                    if !self.model.removed && key.kind == KeyEventKind::Press =>
+                {
+                    self.model.online_only = !self.model.online_only;
+                    self.model.refresh()?;
+                }
                 (Page::Sessions, Esc) => {
+                    self.model.online_only = false;
                     self.model.query.clear();
                     self.model.refresh()?
                 }
                 (Page::Sessions, Enter) => self.switch(Page::History),
+                (Page::History, Char('p')) if key.kind == KeyEventKind::Press => {
+                    self.model.pending_only = !self.model.pending_only;
+                    self.report.clear();
+                    self.model.scroll = 0;
+                    self.model.load_letters()?;
+                }
+                (Page::History, Char('a' | 'w')) if key.kind == KeyEventKind::Press => {
+                    let remind = code == Char('w');
+                    if !self.report.is_empty() {
+                        self.report.clear();
+                        return Ok(false);
+                    }
+                    if !self.model.removed
+                        && let Some(b) = self.model.boxes.get(self.model.focus)
+                        && !b.remote
+                        && let Some(m) = self.model.letters.get(self.model.letter)
+                        && m.incoming
+                        && m.state == "read"
+                    {
+                        if remind && m.queued {
+                            self.report = self.t("review-scheduled");
+                        } else {
+                            self.enter(Prompt::Confirm(
+                                if remind {
+                                    "review-remind"
+                                } else {
+                                    "review-ack"
+                                },
+                                Operation::Review {
+                                    owner: b.id.clone(),
+                                    mid: m.id.clone(),
+                                    peer: m.peer.clone(),
+                                    remind,
+                                },
+                            ));
+                        }
+                    } else {
+                        self.report = self.t("review-invalid");
+                    }
+                }
+                (Page::History, Esc) if self.model.pending_only => {
+                    self.model.pending_only = false;
+                    self.model.scroll = 0;
+                    self.model.load_letters()?;
+                }
                 (Page::History, Esc) => self.switch(Page::Sessions),
                 (Page::Sessions, Up | Down | Char('j' | 'k'))
                 | (Page::History, Up | Down | Char('j' | 'k')) => {
@@ -502,6 +715,7 @@ impl App {
                         (i + 1).min(len.saturating_sub(1))
                     };
                     if history {
+                        self.report.clear();
                         self.model.letter = next;
                         self.model.scroll = 0
                     } else {
@@ -509,7 +723,34 @@ impl App {
                         self.report.clear()
                     }
                 }
-                (Page::Sessions, Char('w')) => {
+                (Page::Sessions, Char('x')) if key.kind == KeyEventKind::Press => {
+                    self.model.removed = !self.model.removed;
+                    self.model.online_only = false;
+                    self.model.query.clear();
+                    self.report.clear();
+                    self.model.refresh()?;
+                }
+                (Page::Sessions, Delete | Char('u'))
+                    if key.kind == KeyEventKind::Press
+                        && (code == Char('u')) == self.model.removed =>
+                {
+                    let restore = self.model.removed;
+                    if let Some(m) = self.model.boxes.get(self.model.focus) {
+                        if m.remote {
+                            self.report = self.t("remove-remote");
+                        } else {
+                            self.enter(Prompt::Confirm(
+                                if restore { "restore-box" } else { "remove-box" },
+                                Operation::Mailbox {
+                                    restore,
+                                    id: m.id.clone(),
+                                    title: m.title.clone(),
+                                },
+                            ));
+                        }
+                    }
+                }
+                (Page::Sessions, Char('w')) if !self.model.removed => {
                     if let Some(m) = self.model.boxes.get(self.model.focus).filter(|m| m.codex) {
                         self.enter(Prompt::Wake(m.id.clone(), m.title.clone()))
                     } else {
@@ -539,7 +780,14 @@ impl App {
                 (Page::Devices, Char('b')) => self.enter(Prompt::BrowserUrl),
                 (Page::Devices, Char('p')) => self.enter(Prompt::Url),
                 (Page::Devices, Char('s')) => self.start(Operation::Sync),
-                (Page::Setup, Char(c @ ('m' | 'w'))) => self.start(Operation::Preview(c == 'w')),
+                (Page::Setup, Char(c @ ('m' | 'w' | 'c' | 'd'))) => {
+                    self.start(Operation::Preview(match c {
+                        'c' => SetupMode::Cli,
+                        'd' => SetupMode::DisableCli,
+                        'w' => SetupMode::Ide,
+                        _ => SetupMode::Mcp,
+                    }))
+                }
                 (Page::Setup, Char('a')) => {
                     if let Some(w) = self.preview {
                         self.enter(Prompt::Confirm("apply", Operation::Apply(w)))

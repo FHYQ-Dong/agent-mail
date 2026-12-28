@@ -210,3 +210,37 @@ test('one websocket hint per recipient and none for duplicate uploads', async()=
   }
   expect(touched).toEqual([[JSON.stringify(['a',device(2)]),{type:'mail'}]])
 })
+
+test('presence is negotiated, isolated and replaced outside the inbox', async () => {
+  const exchange = async (i, presence=[]) => server.fetch(new Request('http://127.0.0.1/v1/sync',{
+    method:'POST', headers:{'Content-Type':'application/json',Authorization:'Bearer '+tokens[i],
+      'X-Agent-Mail-Presence':'1'},
+    body:JSON.stringify({tenant:i<=2?'a':'b', device:device(i===5?2:i), pull:true, send:[], ack:[], presence})
+  }))
+  const one=envelope(), two=envelope()
+  expect((await sync(1,{presence:[one]})).status).toBe(400)
+  expect((await exchange(1,[{...one,from:device(3)}])).status).toBe(400)
+  expect((await exchange(1,[{...one,packet:'A'.repeat(1804)}])).status).toBe(400)
+  for (const m of [one,two]) expect((await exchange(1,[m])).status).toBe(200)
+  expect((await (await exchange(2)).json()).presence).toEqual([{from:device(1),id:two.id,packet:two.packet}])
+  expect((await (await exchange(5)).json()).presence).toEqual([])
+  expect((await (await sync(2)).json()).presence).toBeUndefined()
+  expect(await list(2)).toEqual([])
+})
+
+test('presence expires at 90s and revocation clears both sides', () => {
+  const db=new Database(':memory:')
+  try {
+    const sql=(q,...a)=>db.query(q).all(...a)
+    schema(sql)
+    const run=(i,now,updates=[])=>queue(sql,'a',{device:device(i),action:'sync',pull:true,
+      send:[],ack:[],aware:true,presence:updates.map(m=>({...m,staticRecipient:true}))},now).data.presence
+    run(1,1,[envelope()])
+    expect(run(2,90000)).toHaveLength(1)
+    expect(run(2,90001)).toEqual([])
+    run(1,90002,[envelope()])
+    run(2,90003,[envelope(1)])
+    queue(sql,'a',{action:'revoke',target:device(2)},90004)
+    expect(sql('SELECT * FROM presence')).toEqual([])
+  } finally { db.close() }
+})

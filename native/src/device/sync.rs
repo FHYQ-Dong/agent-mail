@@ -1,4 +1,5 @@
 mod directory;
+mod live;
 pub(crate) mod peers;
 use super::*;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -87,7 +88,7 @@ fn open(raw: &[u8], source: &Value, info: &[u8], packet: &str) -> Result<Value> 
     Ok(serde_json::from_slice(&plain)?)
 }
 fn select(db: &Connection, selector: &str) -> Result<String> {
-    let mut q=db.prepare("SELECT id FROM sessions WHERE (id=?1 OR 'title:'||title=?1) AND NOT EXISTS(SELECT 1 FROM sync_peers WHERE box=sessions.id)")?;
+    let mut q=db.prepare("SELECT id FROM active_sessions AS sessions WHERE (id=?1 OR 'title:'||title=?1) AND NOT EXISTS(SELECT 1 FROM sync_peers WHERE box=sessions.id)")?;
     let ids = q
         .query_map([selector], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -104,6 +105,7 @@ struct Client<'a> {
     stopped: &'a dyn Fn() -> bool,
     quiet: bool,
     legacy: std::cell::Cell<bool>,
+    publisher: std::cell::RefCell<live::Publisher>,
 }
 impl Client<'_> {
     fn pending(&self, db: &mut Connection) -> Result<Vec<Value>> {
@@ -183,14 +185,33 @@ impl Client<'_> {
         Ok(())
     }
 
-    fn batch(&self, send: &[Value], ack: &[&str], pull: bool) -> Result<Option<Value>> {
+    fn batch(
+        &self,
+        send: &[Value],
+        ack: &[&str],
+        pull: bool,
+        updates: &[Value],
+    ) -> Result<Option<Value>> {
         if self.legacy.get() {
             return Ok(None);
         }
         ensure!(!(self.stopped)(), "Sync stopped");
-        let result = self.agent.post(format!("{}/v1/sync", self.url))
+        let mut body =
+            json!({"tenant":self.tenant,"device":self.device,"send":send,"ack":ack,"pull":pull});
+        if !updates.is_empty() {
+            body["presence"] = json!(updates);
+        }
+        let result = self
+            .agent
+            .post(format!("{}/v1/sync", self.url))
             .header("Authorization", &self.auth)
-            .send_json(json!({"tenant":self.tenant, "device":self.device, "send":send, "ack":ack, "pull":pull}));
+            .header("X-Agent-Mail-Presence", "1")
+            .send_json(body);
+        // A relay downgraded since our last exchange may reject the extension.
+        if matches!(result, Err(ureq::Error::StatusCode(400))) && !updates.is_empty() {
+            self.publisher.replace(Default::default());
+            return self.batch(send, ack, pull, &[]);
+        }
         let mut response = match result {
             Err(ureq::Error::StatusCode(404 | 405)) if pull => {
                 // A legacy relay lacks this endpoint. Never downgrade for an auth
@@ -227,7 +248,13 @@ impl Client<'_> {
     }
 
     fn submit_and_pull(&self, db: &mut Connection, batch: &[Value]) -> Result<(Value, Result<()>)> {
-        if let Some(page) = self.batch(batch, &[], true)? {
+        let updates = self.updates(db).unwrap_or_default();
+        let packets: Vec<_> = updates
+            .iter()
+            .map(|(packet, _, _)| packet.clone())
+            .collect();
+        if let Some(page) = self.batch(batch, &[], true, &packets)? {
+            self.recorded(updates, &page);
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut failed = 0;
             for receipt in page["sent"].as_array().context("Missing upload receipts")? {
@@ -429,7 +456,7 @@ impl Client<'_> {
         if !receipts.is_empty() {
             // Only release packets after local transactions (including
             // quarantine/deferred storage) have committed successfully.
-            self.batch(&[], &receipts, false)?;
+            self.batch(&[], &receipts, false, &[])?;
         }
         let deferred = {
             let mut q=db.prepare("SELECT q.sender,q.delivery,q.packet FROM sync_deferred q JOIN sync_devices d ON q.sender=d.device WHERE q.expires<=? OR (d.enabled=1 AND d.received>=q.revision) ORDER BY q.rowid LIMIT 32")?;
@@ -443,6 +470,12 @@ impl Client<'_> {
                 "DELETE FROM sync_deferred WHERE sender=? AND delivery=?",
                 params![text(env, "from")?, text(env, "id")?],
             )?;
+        }
+        // Directory envelopes must commit before interpreting their state vectors.
+        if let Some(list) = page["presence"].as_array() {
+            for item in list.iter().take(32) {
+                let _ = self.observe(db, item);
+            }
         }
         prepared?;
         submitted?;
@@ -653,6 +686,7 @@ fn drive(
                 stopped: &stopped,
                 quiet: stop.is_some(),
                 legacy: std::cell::Cell::new(false),
+                publisher: Default::default(),
             };
             if retry_rejected {
                 return client.retry(&mut db, None);
@@ -666,6 +700,7 @@ fn drive(
                 &client.auth,
                 &stopped,
                 client.quiet,
+                |db| client.publisher.borrow_mut().due(db),
                 |db| client.exchange(db),
             );
         }

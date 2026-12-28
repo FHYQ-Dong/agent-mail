@@ -10,6 +10,10 @@ from pathlib import Path
 
 
 def run_codex(actor_class, stack):
+    run_pair(actor_class, stack, "Codex")
+
+
+def run_pair(actor_class, stack, client):
     devices = {name: actor_class(name, stack) for name in ("alice", "bob")}
     relay = actor_class("relay", stack)
     identity = {name: device.receive() for name, device in devices.items()}
@@ -24,7 +28,7 @@ def run_codex(actor_class, stack):
         if actor.receive() != "ready":
             raise RuntimeError("Device setup failed")
     for action in ("watch", "start", "discover", "arm", "ask", "verify"):
-        selected = ("alice",) if action == "ask" else ("alice", "bob")
+        selected = ("alice",) if action == "ask" and client != "Claude Code" else ("alice", "bob")
         for name in selected:
             devices[name].send([action, None])
         for name in selected:
@@ -36,12 +40,11 @@ def run_codex(actor_class, stack):
         print("PASS", action, flush=True)
     for actor in devices.values():
         actor.stop()
-    print("PASS stock Linux Codex pair over workerd, isolated model fixtures", flush=True)
+    print(f"PASS stock Linux {client} pair over workerd, isolated model fixtures", flush=True)
 
 
-def device(name):
+def device(name, endpoint=None, executable="claude"):
     import certifi
-    from codex_pair import endpoint
     from node import observe_events, report, test_replica, until
 
     from agent_mail.sync import directory
@@ -52,9 +55,14 @@ def device(name):
     if any(key in os.environ for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_THREAD_ID")):
         raise RuntimeError("Unexpected credentials or thread binding")
     Path(os.environ["CODEX_HOME"]).mkdir(parents=True, exist_ok=True)
-    version = subprocess.check_output(["codex", "--version"], text=True).strip()
-    if version != "codex-cli 0.180.0":
-        raise RuntimeError("Unexpected stock CLI version")
+    if endpoint is None:
+        from codex_pair import endpoint
+
+        version = subprocess.check_output(["codex", "--version"], text=True).strip()
+        if version != "codex-cli 0.180.0":
+            raise RuntimeError("Unexpected stock CLI version")
+    else:
+        version = subprocess.check_output([executable, "--version"], text=True).strip()
     replica = test_replica("codexlab")
     report({"device": replica.device, "card": vars(replica.device_card), "pin": replica.device_card.fingerprint})
     config = json.loads(input())

@@ -1,5 +1,7 @@
 # Worker 管理版 · 个人试用
 
+> Agent Mail 0.3.4-dev.7 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+
 部署模板 worker/wrangler.toml 使用 MailAccounts 与 MailQueue 两个 SQLite Durable Object 类。站点注册默认关闭。每个站点只用一种部署工具管理同一个 Worker，避免在不同迁移记录之间切换。
 
 ## 使用 cf 维护已有站点

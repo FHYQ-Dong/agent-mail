@@ -1,0 +1,24 @@
+x-dsh: &dsh
+  image: agent-mail-dsh-lab:local
+  entrypoint: ["python", "/app/dsh_actor.py"]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 512
+  cpus: 2
+  mem_limit: 1536m
+  volumes:
+    - ./dsh_actor.py:/app/dsh_actor.py:ro
+    - ./codex_actor.py:/app/codex_actor.py:ro
+    - ../plugins/deepseek:/app/plugins/deepseek:ro
+
+services:
+  alice:
+    <<: *dsh
+    environment:
+      LAB_AUTO_BIND: ${LAB_AUTO_BIND:-0}
+  bob:
+    <<: *dsh
+    environment:
+      LAB_AUTO_BIND: ${LAB_AUTO_BIND:-0}
+      LAB_BUSY: ${LAB_BUSY:-0}
+      LAB_RESUME: ${LAB_RESUME:-0}

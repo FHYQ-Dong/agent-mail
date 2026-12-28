@@ -7,13 +7,10 @@ use ratatui::{
     prelude::*,
     widgets::{Block, List, ListItem, ListState, Paragraph, Wrap},
 };
-use std::{
-    collections::HashMap,
-    fs::File,
-    io::{BufRead, BufReader},
-    path::Path,
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
+
+mod index;
+use index::Session;
 
 fn save(path: &Path, id: &str, title: &str) -> anyhow::Result<String> {
     if let Some((harness, session)) = id.split_once(':') {
@@ -28,40 +25,6 @@ fn save(path: &Path, id: &str, title: &str) -> anyhow::Result<String> {
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     db.busy_timeout(Duration::from_millis(500))?;
     crate::mail::ensure_mailbox(&db, id, title)
-}
-
-struct Session {
-    id: String,
-    title: String,
-    updated: String,
-}
-
-fn index(path: &Path) -> Vec<Session> {
-    let Ok(file) = File::open(path) else {
-        return Vec::new();
-    };
-    // Codex appends a new row when the user renames a thread.
-    let mut rows = HashMap::new();
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
-        let Ok(row) = serde_json::from_str::<serde_json::Value>(&line) else {
-            continue;
-        };
-        let Some(id) = row["id"].as_str().filter(|s| wake::valid_uuid(s)) else {
-            continue;
-        };
-        let text = |key: &str| clean(row[key].as_str().unwrap_or_default()).replace('\n', " ");
-        rows.insert(
-            id.to_owned(),
-            Session {
-                id: id.to_owned(),
-                title: text("thread_name"),
-                updated: text("updated_at"),
-            },
-        );
-    }
-    let mut sessions: Vec<_> = rows.into_values().collect();
-    sessions.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
-    sessions
 }
 
 pub(super) enum Outcome {
@@ -102,6 +65,7 @@ fn preview_lines(value: &str, width: u16, color: Color) -> Vec<Line<'static>> {
 
 pub(super) struct Registration {
     sessions: Vec<Session>,
+    partial_index: bool,
     step: Step,
     focus: usize,
     input: String,
@@ -122,6 +86,7 @@ impl Registration {
     fn from_sessions(sessions: Vec<Session>) -> Self {
         Self {
             sessions,
+            partial_index: false,
             step: Step::Choose,
             focus: 0,
             input: String::new(),
@@ -132,13 +97,15 @@ impl Registration {
         }
     }
 
+    fn refresh_codex(&mut self) {
+        (self.sessions, self.partial_index) = index::discover();
+        self.focus = 0;
+    }
+
     fn choose_host(&mut self, choice: usize) {
         if choice == 0 {
-            *self = Self::from_sessions(
-                wake::home()
-                    .map(|p| index(&p.join("session_index.jsonl")))
-                    .unwrap_or_default(),
-            );
+            self.step = Step::Choose;
+            self.refresh_codex();
             return;
         }
         self.focus = 0;
@@ -222,6 +189,7 @@ impl Registration {
                     self.error = Some("reg-invalid-id");
                 }
             }
+            (Step::Choose, F(5)) => self.refresh_codex(),
             (Step::Choose, Up) => self.focus = self.focus.saturating_sub(1),
             (Step::Choose, Down) => {
                 self.focus = (self.focus + 1).min(self.matches().len().saturating_sub(1))
@@ -340,7 +308,12 @@ impl Registration {
             }
             help = "reg-next";
         } else if matches!(self.step, Step::Choose) {
-            f.render_widget(Line::from(lang.t("reg-search")).cyan(), head);
+            let prompt = if self.partial_index {
+                lang.t("reg-partial").yellow()
+            } else {
+                lang.t("reg-search").cyan()
+            };
+            f.render_widget(Line::from(prompt), head);
             let [query, items, info] = Layout::vertical([
                 Constraint::Length(1),
                 Constraint::Fill(1),
@@ -609,7 +582,7 @@ mod tests {
         .unwrap();
         let db = tmp.path().join("test.sqlite3");
         let conn = mail::open(&db).unwrap();
-        let mut form = Registration::from_sessions(index(&file));
+        let mut form = Registration::from_sessions(index::load(tmp.path(), tmp.path()).0);
         assert_eq!(form.sessions.len(), 2);
         form.paste("邮箱");
         assert_eq!(form.matches()[0].id, B);
@@ -637,7 +610,7 @@ mod tests {
     fn manual_uuid_supports_cancel_and_edit_before_saving() {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join("test.sqlite3");
-        let mut form = Registration::from_sessions(index(&tmp.path().join("missing")));
+        let mut form = Registration::from_sessions(index::load(tmp.path(), tmp.path()).0);
         form.paste("not a thread");
         press(&mut form, KeyCode::Enter, &db);
         assert!(matches!(form.step, Step::Choose));

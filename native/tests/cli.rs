@@ -7,13 +7,74 @@ use std::{
 };
 const BIN: &str = env!("CARGO_BIN_EXE_agent-mail");
 
+#[test]
+fn plain_cli_setup_is_opt_in_reversible_and_independent_of_vscode() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    let other = "[mcp_servers.other]\ncommand = 'other'\n";
+    fs::write(&config, other).unwrap();
+    let configure = |args: &[&str]| {
+        Command::new(BIN)
+            .env("CODEX_HOME", root.path())
+            .env("APPDATA", root.path())
+            .env("HOME", root.path())
+            .env("XDG_CONFIG_HOME", root.path())
+            .args([
+                "--data-dir",
+                root.path().to_str().unwrap(),
+                "setup",
+                "codex",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(configure(&["--cli-wake", "--unload-now"]));
+    assert_eq!(fs::read_to_string(&config).unwrap(), other);
+    let enable = ["--cli-wake", "--unload-now", "--apply"];
+    assert!(configure(&enable));
+    let saved = fs::read_to_string(&config).unwrap();
+    assert!(saved.contains("AGENT_MAIL_CODEX_HOME"));
+    assert!(saved.contains("thread_unload_delay_secs = 0"));
+    assert!(!root.path().join("agent-mail-launcher.json").exists());
+    assert!(!root.path().join("Code/User/settings.json").exists());
+    assert!(configure(&enable));
+    assert_eq!(saved, fs::read_to_string(&config).unwrap());
+    assert!(configure(&["--disable-cli-wake", "--apply"]));
+    let restored = fs::read_to_string(&config).unwrap();
+    assert!(
+        !restored.contains("thread_unload_delay_secs")
+            && !restored.contains("AGENT_MAIL_CODEX_HOME")
+    );
+    assert!(restored.contains(other));
+    fs::write(&config, format!("thread_unload_delay_secs = 8\n{restored}")).unwrap();
+    assert!(!configure(&enable));
+    assert!(configure(&["--cli-wake", "--apply"]));
+    assert!(configure(&["--disable-cli-wake", "--apply"]));
+    assert!(
+        fs::read_to_string(&config)
+            .unwrap()
+            .contains("thread_unload_delay_secs = 8")
+    );
+}
+
 struct Session {
     child: Child,
     reader: BufReader<std::process::ChildStdout>,
 }
 impl Session {
     fn new(dir: &Path) -> Self {
-        let mut child = Command::new(BIN)
+        Self::start(dir, false)
+    }
+    fn start(dir: &Path, cli_wake: bool) -> Self {
+        let mut command = Command::new(BIN);
+        command.env_remove("AGENT_MAIL_CODEX_HOME");
+        if cli_wake {
+            command.env("AGENT_MAIL_CODEX_HOME", dir);
+        }
+        let mut child = command
             .arg("--data-dir")
             .arg(dir)
             .arg("mcp")
@@ -53,6 +114,50 @@ impl Drop for Session {
         let _ = self.child.wait();
     }
 }
+
+#[test]
+fn cli_receiver_transfers_to_the_remaining_mcp_and_releases_on_last_exit() {
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let lock = || {
+        let mut locks = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|p| p.to_string_lossy().ends_with(".wake.lock"));
+        let path = locks.next()?;
+        assert!(locks.next().is_none(), "Expected just one receiver lock");
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        match file.try_lock() {
+            Ok(()) => Some(false),
+            Err(std::fs::TryLockError::WouldBlock) => Some(true),
+            Err(e) => panic!("Could not inspect receiver lock: {e}"),
+        }
+    };
+    let await_owner = || {
+        let start = Instant::now();
+        while lock() != Some(true) {
+            assert!(start.elapsed() < Duration::from_secs(5), "Missing receiver");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // A tools-only MCP must neither elect itself nor keep a receiver alive.
+    let tools_only = Session::new(dir);
+    assert_eq!(lock(), None);
+    let first = Session::start(dir, true);
+    await_owner();
+    let second = Session::start(dir, true);
+    drop(first);
+    await_owner();
+    drop(second);
+    assert_eq!(lock(), Some(false));
+    drop(tools_only);
+}
+
 #[test]
 fn separate_processes_share_and_authorize() {
     let root = tempfile::tempdir().unwrap();

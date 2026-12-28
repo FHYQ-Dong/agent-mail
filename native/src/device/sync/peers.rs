@@ -115,9 +115,9 @@ fn current_scope(db: &Connection, id: &str) -> Result<Option<Scope>> {
 
 fn local_boxes(db: &Connection) -> Result<Vec<Mailbox>> {
     let query = if db.table_exists(None, "sync_peers")? {
-        "SELECT id,title,tags FROM sessions WHERE NOT EXISTS (SELECT 1 FROM sync_peers WHERE box=sessions.id) ORDER BY title,id"
+        "SELECT id,title,tags FROM active_sessions AS sessions WHERE NOT EXISTS (SELECT 1 FROM sync_peers WHERE box=sessions.id) ORDER BY title,id"
     } else {
-        "SELECT id,title,tags FROM sessions ORDER BY title,id"
+        "SELECT id,title,tags FROM active_sessions ORDER BY title,id"
     };
     let mut stmt = db.prepare(query)?;
     let mut rows = stmt.query([])?;
@@ -351,6 +351,7 @@ pub(crate) fn confirm(path: &Path, offer: &Offer, scope: Scope) -> Result<Outcom
         stopped: &|| false,
         quiet: true,
         legacy: std::cell::Cell::new(false),
+        publisher: Default::default(),
     };
     if client.retry(&mut db, Some(&peer.id)).is_err()
         || !fs::read(side(path, ".sync.device")).is_ok_and(|v| v == acct.blob)

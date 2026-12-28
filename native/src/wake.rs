@@ -17,6 +17,15 @@ pub(crate) const LAUNCHER: &str = "agent-mail-launcher.json";
 #[derive(Args)]
 #[group(id = "WakeSetup")]
 pub struct Setup {
+    /// Enable native wake for plain codex via its local App Server, without changing VS Code
+    #[arg(long, conflicts_with = "disable_cli_wake")]
+    pub cli_wake: bool,
+    /// Release all MCP connections once an idle thread loses its last subscriber
+    #[arg(long, requires = "cli_wake")]
+    pub unload_now: bool,
+    /// Disable plain codex wake and revert an Agent Mail managed unload delay
+    #[arg(long, conflicts_with = "wake")]
+    pub disable_cli_wake: bool,
     /// Enable agent messages and wire the VS Code stdio launcher (still requires per-session allow)
     #[arg(long)]
     pub wake: bool,
@@ -26,7 +35,7 @@ pub struct Setup {
     /// VS Code user settings.json (JSONC)
     #[arg(long, requires = "wake")]
     settings: Option<PathBuf>,
-    /// Maximum injection attempts per App Server process
+    /// Maximum injection attempts per session per rolling hour
     #[arg(long,requires="wake",value_parser=clap::value_parser!(u8).range(0..=10))]
     budget: Option<u8>,
     /// Maximum injection attempts in a rolling hour across this database
@@ -36,6 +45,13 @@ pub struct Setup {
 
 #[derive(Subcommand)]
 pub enum Action {
+    /// Inspect or set both rolling hourly limits for this mailbox database
+    Limits {
+        #[arg(long,requires="global",value_parser=clap::value_parser!(u8).range(0..=10))]
+        session: Option<u8>,
+        #[arg(long, requires = "session")]
+        global: Option<u32>,
+    },
     /// List eligible local Codex mailboxes and the current wake permission
     List,
     /// Allow a mailbox UUID or exact title:NAME
@@ -90,7 +106,7 @@ pub fn validate_binary(binary: &Path) -> Result<()> {
     );
     Ok(())
 }
-fn stock_codex() -> Result<PathBuf> {
+pub(crate) fn stock_codex() -> Result<PathBuf> {
     let paths = env::var_os("PATH").context("Specify --binary")?;
     env::split_paths(&paths)
         .filter(|d| d.is_absolute())
@@ -117,13 +133,28 @@ pub fn grants(path: &Path) -> Result<BTreeSet<String>> {
 }
 pub fn manage(db: &Path, conn: &mut Connection, action: Action) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    use crate::wake_bridge::quota;
+    if let Action::Limits { session, global } = action {
+        if let (Some(s), Some(g)) = (session, global) {
+            tx.execute(
+                "INSERT OR REPLACE INTO wake_limits VALUES(1,?,?)",
+                rusqlite::params![s, g],
+            )?;
+        }
+        let (s, g) = quota::configured(&tx, db)?;
+        tx.commit()?;
+        println!("{}", json!({"session":s,"global":g,"window_seconds":3600}));
+        return Ok(());
+    }
+    let limits = quota::configured(&tx, db).ok();
+    let hosts = crate::presence::Snapshot::wake_hosts(&tx);
     let path = acl(db);
     let mut allowed = grants(&path)?;
     let mut out = Vec::new();
     let mut selected = None;
     {
         let mut stmt =
-            tx.prepare("SELECT id,thread,title,project FROM sessions ORDER BY title,id")?;
+            tx.prepare("SELECT id,thread,title,project FROM active_sessions ORDER BY title,id")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let thread: String = row.get(1)?;
@@ -145,7 +176,19 @@ pub fn manage(db: &Path, conn: &mut Connection, action: Action) -> Result<()> {
                 );
                 selected = Some(thread.clone());
             }
-            out.push(json!({"mailbox":mailbox,"title":title,"project":row.get::<_,String>(3)?,"enabled":allowed.contains(&thread)}));
+            let mut item = json!({"mailbox":mailbox,"title":title,"project":row.get::<_,String>(3)?,"enabled":allowed.contains(&thread)});
+            if matches!(action, Action::List) {
+                item["wake_host"] = json!(match hosts.state(&thread) {
+                    "wake-idle" => "idle",
+                    "wake-busy" => "busy",
+                    _ => "unobserved",
+                });
+                item["quota"]=limits.and_then(|l| {
+                    let q=quota::inspect(&tx,&thread,l).ok()?;
+                    Some(json!({"session_used":q.session,"session_limit":l.0,"global_used":q.global,"global_limit":l.1,"reason":q.reason,"retry_after_seconds":q.seconds}))
+                }).unwrap_or(Value::Null);
+            }
+            out.push(item);
         }
     }
     if !matches!(action, Action::List) {
@@ -157,13 +200,19 @@ pub fn manage(db: &Path, conn: &mut Connection, action: Action) -> Result<()> {
             allowed.remove(&target);
         }
         out[0]["enabled"] = Value::Bool(enabled);
-        let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-        serde_json::to_writer(&mut file, &allowed)?;
-        file.as_file().sync_all()?;
-        file.persist(&path)?;
+        save_grants(&path, &allowed)?;
     }
     tx.commit()?;
     println!("{}", serde_json::to_string(&out)?);
+    Ok(())
+}
+
+pub(crate) fn save_grants(path: &Path, allowed: &BTreeSet<String>) -> Result<()> {
+    let mut file =
+        tempfile::NamedTempFile::new_in(path.parent().context("Missing grant directory")?)?;
+    serde_json::to_writer(&mut file, allowed)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
     Ok(())
 }
 
@@ -388,7 +437,13 @@ pub fn plan(exe: &Path, db: &Path, args: &Setup) -> Result<Vec<Edit>> {
         "Expected {} next to agent-mail. Install both package files",
         alias.display()
     );
-    let cfg = json!({"DB":db,"BIN":downstream,"ALLOW":acl(db),"BUDGET":args.budget.unwrap_or(2).to_string(),"HOURLY_BUDGET":args.hourly.unwrap_or(3).to_string()});
+    let defaults = crate::wake_bridge::quota::DEFAULT;
+    let limit = |name: &str, explicit: Option<String>, default: String| {
+        explicit
+            .or_else(|| existing_cfg.as_ref()?.get(name)?.as_str().map(String::from))
+            .unwrap_or(default)
+    };
+    let cfg = json!({"DB":db,"BIN":downstream,"ALLOW":acl(db),"BUDGET":limit("BUDGET",args.budget.map(|n|n.to_string()),defaults.0.to_string()),"HOURLY_BUDGET":limit("HOURLY_BUDGET",args.hourly.map(|n|n.to_string()),defaults.1.to_string())});
     if let Some(ref current) = existing_cfg {
         ensure!(
             current == &cfg,
@@ -427,6 +482,7 @@ pub struct Launch {
     pub binary: PathBuf,
     pub db: PathBuf,
     pub acl: PathBuf,
+    pub cap: Option<(u8, u32)>,
     pub budget: u8,
     pub hourly: u32,
 }
@@ -438,7 +494,8 @@ pub fn launcher() -> Result<Launch> {
             cfg[key] = json!(val)
         }
     }
-    if cfg == json!({}) {
+    let from_env = cfg != json!({});
+    if !from_env {
         let file = home()?.join(LAUNCHER);
         cfg = serde_json::from_str(fs::read_to_string(file)?.trim_start_matches('\u{feff}'))?;
     }
@@ -453,6 +510,7 @@ pub fn launcher() -> Result<Launch> {
         .parse()
         .unwrap_or(0);
     Ok(Launch {
+        cap: from_env.then_some((budget, hourly)),
         binary,
         db,
         acl,

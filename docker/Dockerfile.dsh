@@ -1,0 +1,22 @@
+FROM agent-mail-codex-lab:local
+WORKDIR /app
+RUN python - <<'PY'
+import base64, hashlib, pathlib, subprocess, urllib.request
+for pkg, version, digest, dest in [
+    ("node-linux-x64", "24.22.3", "KHsob+Fv9YerATvYujMbiyJqnRCvLtrcr/eTNqRqiOSGp97EOiRP1yP47+knGgQ/xnc3XY8xzkW587dlZzNqRA==", "/usr/local"),
+    ("npm", "11.6.2", "7iKzNfy8lWYs3zq4oFPa8EXZz5xt9gQNKJZau3B1ErLBb6bF7sBJ00x09485DOvRT2l5Gerbl3VlZNT57MxJVA==", "/opt/npm"),
+]:
+    data = urllib.request.urlopen(f"https://registry.npmjs.org/{pkg}/-/{pkg}-{version}.tgz", timeout=90).read()
+    if hashlib.sha512(data).digest() != base64.b64decode(digest):
+        raise ValueError(pkg)
+    pathlib.Path(dest).mkdir(exist_ok=True)
+    subprocess.run(["tar", "-xz", "--strip-components=1", "-C", dest], input=data, check=True)
+PY
+RUN node /opt/npm/bin/npm-cli.js install --ignore-scripts --no-fund --no-audit @deepseek-ai/dsh@0.3.0-rc.5
+ENV PATH=/app/node_modules/.bin:${PATH}
+RUN dsh --version && pip install --no-cache-dir uv==0.14.0
+COPY pyproject.toml uv.lock ./
+COPY src/agent_mail /app/src/agent_mail
+RUN uv sync --locked
+ENV UV_OFFLINE=1
+WORKDIR /state

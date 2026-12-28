@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "mail": {
+      "type": "stdio",
+      "command": "C:/Users/USER/scoop/apps/agent-mail/current/agent-mail.exe",
+      "args": [
+        "--data-dir",
+        "C:/Users/USER/scoop/apps/agent-mail/current/data",
+        "channel",
+        "--max-notifications",
+        "0"
+      ]
+    }
+  }
+}

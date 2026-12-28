@@ -1,5 +1,7 @@
 # Codex 本地接入与实验记录
 
+> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+
 以下命令默认从仓库根目录运行。参见 [通用入口](../README.md)。早期实验记录按当时的版本保留，当前补丁验收见 [验证记录](VALIDATION.md)。
 
 [本地验证记录与复现步骤](VALIDATION.md)
@@ -122,7 +124,7 @@ uv run --locked python -m agent_mail.adapters.codex.receive_mail $db --mailbox $
 
 `NativeDelivery.watch(thread, rpc, stop)` 面向持有目标 App Server 连接的宿主。仅绑定已注册线程，发现待处理消息才调用 thread/read，观察到 idle 后再领取消息。状态检查与注入之间仍可能出现新任务。宿主负责串行化连接、响应取消、处理 RPC 异常和重连。只配置 MCP 不会自动接管 VS Code 的 stdio。
 
-SQLite 的 wakeups 表独立于收件状态。多个接收器竞争同一消息时，只有一个拿到 60 秒租约。网络调用在事务外执行。超时或断线后可以在租约过期时重试，旧租约无法覆盖新租约。宿主接受注入后写入 accepted_at，若一直未确认，默认 30 分钟后可再次提醒。ack_message 会停止后续领取，已经在途的提醒仍可能送达。处理方应按消息 ID 去重。当前预览使用独立临时配置，跨设备和实际客户端的常驻监听尚未启用。
+SQLite 的 wakeups 表独立于收件状态。多个接收器竞争同一消息时，只有一个拿到 60 秒租约。网络调用在事务外执行。超时或断线后可以在租约过期时重试，旧租约无法覆盖新租约。宿主接受注入后写入 accepted_at，默认仅未取读、未关联回复且未确认的消息在 30 分钟后可再次提醒。ack_message 会停止后续领取，已经在途的提醒仍可能送达。处理方应按消息 ID 去重。当前预览使用独立临时配置，跨设备和实际客户端的常驻监听尚未启用。
 
 在 0.180.0 和 0.180.0-alpha.5.1 上，两个开关同时开启时，空闲根线程启动第二轮，忙碌测试中同一轮出现第二次模型请求。标记作为 agent_message 到达模型，未新增 userMessage。标准 thread/read 不一定显示提醒。仅打开一个开关的空闲对照在 2 秒内未观察到新请求。参考 [原生投递](../vendor/codex/codex-rs/core/src/codex_thread.rs)、[唤醒条件](../vendor/codex/codex-rs/core/src/session/turn_input.rs) 和 [历史转换](../vendor/codex/codex-rs/app-server-protocol/src/protocol/thread_history.rs)。
 
@@ -219,5 +221,5 @@ wake_on_agent_messages = true
 
 - Display only 只同步卡片。Display and wake 会在目标空闲时尝试注入原生通知，可能产生模型用量。Off 停止本工作区对此会话的同步并清除当前显示，保留数据库记录。其他独立接收器仍可能唤醒会话。
 - 每 5 秒检查已加载且启用的会话。支持 [mail_events](events.md) 的服务首次加载后按游标同步，旧版服务逐页读取完整历史。首次看到消息时将其固定到最近有可见内容的轮次下方。离线积压消息在下次加载后补显，位置反映首次同步时刻。未打开的会话不会被自动启动。首次加载和重建仍需读取历史。
-- host_timeline 不标记已读。host_wakeup 领取通知租约并在注入成功后确认。通知只含读取提示和消息 UUID。需要由接收模型调用 read_message 获取正文，再按实际处理情况调用 ack_message。正文按外部资料处理，不能凭来信授予新的权限。未确认的消息在提醒间隔后可能再次唤醒。
+- host_timeline 不标记已读。host_wakeup 领取通知租约并在注入成功后确认。通知只含读取提示和消息 UUID。需要由接收模型调用 read_message 获取正文，再按实际处理情况调用 ack_message。正文按外部资料处理，不能凭来信授予新的权限。提醒资格还取决于取读、关联回复和[提醒策略](tui.md)。
 - 这两个工具也可经 MCP 调用，工具描述中的 host 提示不构成权限隔离。仅用于受信任的本地客户端。此补丁不改变 CLI 的收发接口，也不向其他设备同步。

@@ -1,7 +1,10 @@
+mod autostart;
 mod channel;
 mod daemon;
 mod device;
 mod mail;
+mod manager;
+mod presence;
 mod tui;
 mod wake;
 mod wake_bridge;
@@ -25,6 +28,8 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Start an interactive Codex CLI with native mail wake (also supports resume --last)
+    Codex(wake_bridge::cli::Options),
     /// Run the Claude Code notification channel
     Channel(channel::Args),
     /// Run the stdio MCP server (Codex threadId or a fixed harness/session)
@@ -45,10 +50,26 @@ enum Action {
         #[command(flatten)]
         options: wake::Setup,
     },
+    /// Keep sync running independently of manually opened sessions
+    Manager {
+        #[command(subcommand)]
+        command: manager::Action,
+    },
     /// Show known mailboxes
     Sessions {
         #[arg(default_value = "")]
         query: String,
+        /// Only show connected local and recently reported remote mailboxes
+        #[arg(long)]
+        online: bool,
+        /// Only show local mailboxes with unfetched, unacknowledged mail
+        #[arg(long)]
+        waiting: bool,
+    },
+    /// Remove, list removed, or restore local mailboxes without erasing history
+    Mailbox {
+        #[command(subcommand)]
+        command: mail::registration::Action,
     },
     /// Read local history without marking messages fetched
     Log {
@@ -141,6 +162,83 @@ fn add_proxy_vars(entry: &mut dyn toml_edit::TableLike) -> Result<Array> {
     Ok(added)
 }
 
+const UNLOAD_KEY: &str = "thread_unload_delay_secs";
+const MANAGED: &str = " # managed by agent-mail CLI wake";
+
+fn cli_settings(doc: &mut DocumentMut, options: &wake::Setup) -> Result<()> {
+    let key = wake_bridge::control::SETTING;
+    let entry = doc["mcp_servers"]["session_mail"]
+        .as_table_like_mut()
+        .context("Invalid MCP entry")?;
+    if options.cli_wake {
+        ensure!(
+            entry
+                .get("enabled")
+                .is_none_or(|x| x.as_bool() == Some(true)),
+            "session_mail is disabled"
+        );
+        if !entry.contains_key("env") {
+            entry.insert("env", toml_edit::Item::Table(Table::new()));
+        }
+        let vars = entry
+            .get_mut("env")
+            .and_then(|e| e.as_table_like_mut())
+            .context("Invalid session_mail.env")?;
+        let dir = wake::home()?;
+        let home = dir.to_str().context("Invalid CODEX_HOME")?;
+        if let Some(existing) = vars.get(key) {
+            ensure!(
+                existing.as_str() == Some(home),
+                "CLI wake already uses a different CODEX_HOME"
+            );
+        } else {
+            vars.insert(key, value(home));
+        }
+        println!(
+            "Plain codex wake via session_mail MCP and {}",
+            dir.join("app-server-control/app-server-control.sock")
+                .display()
+        );
+        if options.unload_now {
+            if let Some(old) = doc.get(UNLOAD_KEY) {
+                ensure!(
+                    old.as_integer() == Some(0),
+                    "Existing thread_unload_delay_secs differs. Omit --unload-now to preserve it"
+                );
+            } else {
+                let mut delay = toml_edit::Value::from(0);
+                delay.decor_mut().set_suffix(MANAGED);
+                doc[UNLOAD_KEY] = toml_edit::Item::Value(delay);
+            }
+            println!(
+                "{UNLOAD_KEY} = 0 (release ALL MCPs of idle threads after the last subscriber leaves)"
+            );
+        } else {
+            println!("Keep current Codex idle thread unload delay");
+        }
+    } else {
+        if let Some(vars) = entry.get_mut("env").and_then(|e| e.as_table_like_mut()) {
+            vars.remove(key);
+            if vars.is_empty() {
+                entry.remove("env");
+            }
+        }
+        if doc
+            .get(UNLOAD_KEY)
+            .and_then(|i| i.as_value())
+            .is_some_and(|v| {
+                v.as_integer() == Some(0)
+                    && v.decor().suffix().and_then(|s| s.as_str()) == Some(MANAGED)
+            })
+        {
+            doc.remove(UNLOAD_KEY);
+            println!("Restore default Codex thread unload delay");
+        }
+        println!("Disable plain codex wake. Keep MCP, feature flags and VS Code settings.");
+    }
+    Ok(())
+}
+
 fn setup(
     exe: &Path,
     custom: Option<&Path>,
@@ -155,6 +253,15 @@ fn setup(
         .unwrap_or("")
         .trim_start_matches('\u{feff}')
         .parse::<DocumentMut>()?;
+    if options.disable_cli_wake
+        && doc
+            .get("mcp_servers")
+            .and_then(|s| s.get("session_mail"))
+            .is_none()
+    {
+        println!("No session_mail MCP to disconnect.");
+        return Ok(());
+    }
     let mut args = Array::new();
     args.push("mcp");
     if let Some(d) = custom {
@@ -191,8 +298,12 @@ fn setup(
         let existing = servers["session_mail"]
             .as_table_like_mut()
             .context("Expected session_mail table")?;
-        let added = add_proxy_vars(existing)?;
-        if !options.wake && added.is_empty() {
+        let added = if options.disable_cli_wake {
+            Array::new()
+        } else {
+            add_proxy_vars(existing)?
+        };
+        if !options.wake && !options.cli_wake && !options.disable_cli_wake && added.is_empty() {
             println!("session_mail already configured. No changes made");
             return Ok(());
         }
@@ -206,7 +317,10 @@ fn setup(
         servers["session_mail"] = toml_edit::Item::Table(entry);
     }
     let mut edits = Vec::new();
-    if options.wake {
+    if options.cli_wake || options.disable_cli_wake {
+        cli_settings(&mut doc, options)?;
+    }
+    if options.wake || options.cli_wake {
         if !doc.contains_key("features") {
             doc["features"] = toml_edit::Item::Table(Table::new());
         }
@@ -225,7 +339,9 @@ fn setup(
             }
         }
         println!("[features]\nmulti_agent_v2 = true\nwake_on_agent_messages = true");
-        edits = wake::plan(exe, db, options)?;
+        if options.wake {
+            edits = wake::plan(exe, db, options)?;
+        }
     }
     if !apply {
         return Ok(());
@@ -233,7 +349,7 @@ fn setup(
     edits.insert(0, wake::Edit::new(path, original, doc.to_string()));
     wake::apply(edits)?;
     println!("Reload Codex to activate session_mail.");
-    if options.wake {
+    if options.wake || options.cli_wake {
         println!("Automatic wakes require explicit permission: agent-mail wake allow title:NAME");
     }
     Ok(())
@@ -259,6 +375,10 @@ fn main() -> Result<()> {
     ensure!(data.is_absolute(), "Use an absolute data directory");
     let db = data.join("agent-mail.sqlite3");
     match cli.action {
+        Action::Codex(options) => {
+            let code = wake_bridge::cli::run(options, &exe, &db)?;
+            std::process::exit(code);
+        }
         Action::Setup { apply, options, .. } => {
             setup(&exe, custom.as_deref(), &db, apply, &options)
         }
@@ -275,6 +395,9 @@ fn main() -> Result<()> {
                 | device::Action::Discover
                 | device::Action::Rename { .. }),
         } => device::run(&db, command),
+        Action::Manager {
+            command: manager::Action::Snapshot { file },
+        } => manager::snapshot(&db, &file),
         Action::Status => {
             println!("Auto sync configured: {}", device::configured(&db));
             println!("Database {}\nExists {}", db.display(), db.is_file());
@@ -285,6 +408,7 @@ fn main() -> Result<()> {
             let mut conn = mail::open(&db)?;
             match action {
                 Action::Channel(args) => channel::serve(&db, &mut conn, args),
+                Action::Mailbox { command } => mail::registration::manage(&db, &mut conn, command),
                 Action::Mcp {
                     harness,
                     session,
@@ -296,14 +420,26 @@ fn main() -> Result<()> {
                         None
                     };
                     let _sync = daemon::start(&db);
+                    let _cli_wake = if binding.is_none() {
+                        wake_bridge::control::start(&db)
+                    } else {
+                        None
+                    };
                     let default = if binding.is_some() { "agent" } else { "compat" };
                     mail::serve(&mut conn, binding, role.as_deref().unwrap_or(default))
                 }
-                Action::Sessions { query } => {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&mail::sessions(&conn, &query)?)?
-                    );
+                Action::Manager { command } => manager::manage(&db, &conn, command),
+                Action::Sessions {
+                    query,
+                    online,
+                    waiting,
+                } => {
+                    let mut result = mail::local_summary(&conn, &query)?;
+                    result["sessions"].as_array_mut().unwrap().retain(|m| {
+                        (!online || crate::presence::online(m["presence"].as_str().unwrap_or("")))
+                            && (!waiting || m["unread"].as_u64().unwrap_or(0) > 0)
+                    });
+                    println!("{}", serde_json::to_string_pretty(&result)?);
                     Ok(())
                 }
                 Action::Sync {

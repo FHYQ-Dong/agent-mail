@@ -28,7 +28,7 @@ if (!$SkipBuild) {
 }
 $exe = (Resolve-Path native/target/release/agent-mail.exe).Path
 $version = (& $exe --version).Split(' ')[-1]
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+if ($version -notmatch '^\d+\.\d+\.\d+(-dev\.\d+)?$') { throw 'Invalid version' }
 $dest = (New-Item -ItemType Directory -Path dist/scoop -Force).FullName
 $archive = "agent-mail-$version-windows-x64.zip"
 $file = Join-Path $dest $archive
@@ -50,5 +50,5 @@ if ($ReleaseBase) {
     persist='data'
     notes='Run agent-mail tui, or preview your Codex setup using agent-mail setup codex.'
 } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $dest 'agent-mail.json') -Encoding utf8NoBOM
-Copy-Item scripts/install-scoop.ps1 $dest -Force
+Copy-Item scripts/install-scoop.ps1,scripts/upgrade-scoop.ps1 $dest -Force
 Write-Host "Package $file"

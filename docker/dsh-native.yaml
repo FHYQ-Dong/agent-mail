@@ -1,0 +1,21 @@
+x-native: &native
+  entrypoint: ["python", "/app/dsh_native.py"]
+  volumes:
+    - ./dsh_native.py:/app/dsh_native.py:ro
+    - rust-build:/build:ro
+services:
+  alice:
+    <<: *native
+  bob:
+    <<: *native
+  relay:
+    entrypoint: ["python", "/app/dsh_native.py"]
+    volumes:
+      - ./dsh_native.py:/app/dsh_native.py:ro
+      - ../worker/index.mjs:/app/worker/index.mjs:ro
+      - ../worker/portal-page.mjs:/app/worker/portal-page.mjs:ro
+      - ../worker/password-page.mjs:/app/worker/password-page.mjs:ro
+volumes:
+  rust-build:
+    external: true
+    name: agent-mail-dsh-build

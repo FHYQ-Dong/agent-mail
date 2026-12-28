@@ -1,0 +1,9 @@
+# Agent Mail 0.3.4-dev.7 · Replace USER before applying to the active profile.
+- insert:
+    - id: agent-mail
+      name: 'C:/Users/USER/scoop/apps/agent-mail/current/deepseek/index.mjs'
+      config:
+        binary: 'C:/Users/USER/scoop/apps/agent-mail/current/agent-mail.exe'
+        database: 'C:/Users/USER/scoop/apps/agent-mail/current/data/agent-mail.sqlite3'
+        autoBind: true
+        maxWakes: 8

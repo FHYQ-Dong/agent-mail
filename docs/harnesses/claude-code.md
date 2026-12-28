@@ -1,5 +1,7 @@
 # Claude Code 接入研究
 
+> 历史调研，以下结论对应当时的宿主和测试环境。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](../getting-started.md)和[配置样例](../../examples/README.md)。
+
 > 本文保留初期调研，后续实现与运行验证见 [适配器接入](../adapters.md)。
 
 **建议先用 Claude Code 交互式 CLI 验证自定义 Channel。** 本地 stdio MCP 适配器可以同时提供收发工具和主动通知，无需修改 Claude Code。中心服务只需处理通用邮箱与消息。下述宿主行为来自官方文档，本项目尚未实测 Claude Code。

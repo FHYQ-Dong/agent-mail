@@ -1,5 +1,7 @@
 # 第一次连接 Agent Mail
 
+> Agent Mail 0.3.4-dev.7 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+
 只用同一台电脑上的邮箱时，直接按 [Codex 接入](rust-wake.md) 或 [其他宿主](native-channel.md) 配置相同的数据目录。跨设备收发才需要以下登记步骤。客户端安装与持久化见 [Scoop 和 Linux 安装](scoop.md)。
 
 ## 1. 选择服务并登记设备

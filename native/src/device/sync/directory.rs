@@ -24,8 +24,8 @@ fn validate(items: &[Value]) -> Result<()> {
     Ok(())
 }
 
-fn entries(db: &Connection, policy: &Value) -> Result<Vec<Value>> {
-    let mut q=db.prepare("SELECT id,title,tags FROM sessions WHERE NOT EXISTS(SELECT 1 FROM sync_peers WHERE box=sessions.id) ORDER BY id")?;
+pub(super) fn entries(db: &Connection, policy: &Value) -> Result<Vec<Value>> {
+    let mut q=db.prepare("SELECT id,title,tags FROM active_sessions AS sessions WHERE NOT EXISTS(SELECT 1 FROM sync_peers WHERE box=sessions.id) ORDER BY id")?;
     let mut rows = q.query([])?;
     let mut items = vec![];
     while let Some(row) = rows.next()? {

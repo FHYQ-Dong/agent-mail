@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS sync_devices(
         revision INTEGER DEFAULT 0, received INTEGER DEFAULT 0,
         digest TEXT, refresh INTEGER, delivery TEXT UNIQUE, packet TEXT,
         advertised TEXT DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS sync_presence(
+        device TEXT PRIMARY KEY, revision INTEGER NOT NULL, issued INTEGER NOT NULL, states TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS clear_presence AFTER UPDATE OF enabled ON sync_devices
+    WHEN NEW.enabled<>1 BEGIN DELETE FROM sync_presence WHERE device=NEW.device; END;
 CREATE TABLE IF NOT EXISTS sync_auto(
         local TEXT, remote TEXT, PRIMARY KEY(local,remote));
 CREATE TABLE IF NOT EXISTS sync_names(box TEXT PRIMARY KEY);

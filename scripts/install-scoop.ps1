@@ -1,7 +1,12 @@
 # Keep this file beside the generated manifest and zip. No remote publication required.
 $ErrorActionPreference='Stop'
+$root = if ($env:SCOOP) { $env:SCOOP } else { Join-Path $HOME 'scoop' }
+if (Test-Path -LiteralPath (Join-Path $root 'apps/agent-mail/current/agent-mail.exe')) {
+    & (Join-Path $PSScriptRoot 'upgrade-scoop.ps1') -ScoopRoot $root
+    return
+}
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'agent-mail.json') -Raw | ConvertFrom-Json
-if ($manifest.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+if ($manifest.version -notmatch '^\d+\.\d+\.\d+(-dev\.\d+)?$') { throw 'Invalid version' }
 $file=Join-Path $PSScriptRoot "agent-mail-$($manifest.version)-windows-x64.zip"
 $entry=$manifest.architecture.'64bit'
 if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $entry.hash) { throw 'Package hash mismatch' }

@@ -1,5 +1,6 @@
 """Exercise a real isolated DSH headless profile using an offline streaming model."""
 
+import argparse
 import json
 import os
 import queue
@@ -90,9 +91,10 @@ class Mock(BaseHTTPRequestHandler):
 class Peer:
     """Drive the real Claude adapter without a logged-in Claude process."""
 
-    def __init__(self, db, env):
+    def __init__(self, db, env, native=None):
         self.p = subprocess.Popen(
-            [sys.executable, "-I", "-m", "agent_mail.adapters.channel", str(db)],
+            ([str(native), "--data-dir", str(db.parent), "channel"] if native else
+             [sys.executable, "-I", "-m", "agent_mail.adapters.channel", str(db)]),
             env=dict(env, CLAUDE_CODE_SESSION_ID="test"),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -132,6 +134,10 @@ def verify(condition, problem):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-profile", type=Path, help="Test a permanent profile layer with the Rust binary")
+    options = parser.parse_args()
+    native = options.native_profile.resolve(strict=True) if options.native_profile else None
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Mock) as api:
         api.requests = []
         threading.Thread(target=api.serve_forever, daemon=True).start()
@@ -167,11 +173,11 @@ def main():
         if not exe:
             raise RuntimeError("DSH CLI is required")
         command = [exe, "headless", "--patch", str(overlay)]
-        db = root / "mail.db"
+        db = root / ("agent-mail.sqlite3" if native else "mail.db")
         api.store = store = Mailboxes(db)
         api.busy = False
         api.steps = []
-        peer = Peer(db, env)
+        peer = Peer(db, env, native)
         try:
             peer.send(
                 "initialize",
@@ -202,10 +208,20 @@ def main():
                 store.history("deepseek:" + sid)["messages"][0]["fetched_at"] is None, "Unexpected early read"
             )
             print("Offline delivery queued, resuming DSH", flush=True)
-            env.update(AGENT_MAIL_DATABASE=str(db), AGENT_MAIL_DSH_SESSION=sid, AGENT_MAIL_DSH_MAX_WAKES="1")
             patch = Path(__file__).resolve().parents[1] / "plugins/deepseek/cordis.patch.yml"
+            if native:
+                # The real app created this disposable profile on first launch.
+                profile = root / "isolated/profiles/headless/cordis.patch.yml"
+                entry = {"id": "agent-mail", "name": patch.with_name("index.mjs").as_posix(),
+                         "config": {"session": sid, "database": str(db), "binary": str(native), "maxWakes": 1}}
+                profile.write_text(overlay.read_text(encoding="utf8") + "- insert: " + json.dumps([entry]) + "\n",
+                                   encoding="utf8")
+                resume = [exe, "headless"]
+            else:
+                env.update(AGENT_MAIL_DATABASE=str(db), AGENT_MAIL_DSH_SESSION=sid, AGENT_MAIL_DSH_MAX_WAKES="1")
+                resume = [*command, "--patch", str(patch)]
             p = subprocess.run(
-                [*command, "--patch", str(patch), "--json", "--session-id", sid, "DSH-RESUME"],
+                [*resume, "--json", "--session-id", sid, "DSH-RESUME"],
                 env=env,
                 cwd=root,
                 capture_output=True,

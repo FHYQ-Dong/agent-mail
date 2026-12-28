@@ -194,12 +194,57 @@ wire_api = "responses"
                             "delivery_ms": round((received - started) * 1000),
                             "wake_to_reply_ms": round((returned - allowed) * 1000),
                             "latency_ms": round((returned - started) * 1000)}
-                store.send("fixture", "budget check", "two", target=box)
+                second = store.send("fixture", "budget check", "two", target=box)["message_id"]
                 time.sleep(1.2)
                 assert turns() == 2
+                rows = json.loads(subprocess.check_output(
+                    [exe, "--data-dir", db.parent, "wake", "list"], cwd=root, env=env, timeout=10,
+                ))
+                diagnostic = next(row for row in rows if row["mailbox"] == box)
+                assert diagnostic["wake_host"] == "idle", diagnostic
+                assert diagnostic["quota"]["reason"] == "quota-session", diagnostic
+                assert 0 < diagnostic["quota"]["retry_after_seconds"] <= 3600
+                cmd("wake", "limits", "--session", "2", "--global", "60")
+                wait(3)
+                with store.reader() as conn:
+                    assert conn.execute("SELECT count(accepted_at) FROM wakeups").fetchone()[0] == 2
+                store.read_message(tid, second)
+                proactive = store.send("fixture", "already read", "three", target=box)["message_id"]
+                store.read_message(tid, proactive)
+                store.send(tid, "progress", "progress", reply_to=proactive)
+                with store.transaction() as conn:
+                    conn.execute("UPDATE wakeups SET eligible_at=0 WHERE message_id=?", (second,))
+                process.stdin.close()
+                process.wait(timeout=9)
+                timer.cancel()
+                cmd("wake", "limits", "--session", "10", "--global", "60")
+                with subprocess.Popen([alias, "app-server"], cwd=root, env=env, stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as resumed:
+                    timeout = threading.Timer(45, resumed.kill)
+                    timeout.start()
+                    try:
+                        rpc = connect(resumed, events)
+                        restored = rpc("thread/resume", threadId=tid)["thread"]
+                        assert restored["id"] == tid and restored["modelProvider"] == "probe"
+                        time.sleep(1.3)
+                        assert turns() == 3
+                        new = store.send("fixture", "fresh", "four", target=box)["message_id"]
+                        wait(4)
+                        with store.reader() as conn:
+                            receipts = dict(conn.execute("SELECT message_id,attempts FROM wakeups"))
+                            assert receipts == {mid: 1, second: 1, new: 1}, receipts
+                            assert conn.execute("SELECT count(*) FROM messages WHERE id IN (?,?) "
+                                                "AND fetched_at IS NOT NULL AND acked_at IS NULL",
+                                                (second, proactive)).fetchone()[0] == 2
+                    finally:
+                        resumed.stdin.close()
+                        try:
+                            resumed.wait(timeout=9)
+                        finally:
+                            timeout.cancel()
                 cmd("wake", "deny", box)
-                print("PASS Rust setup, MCP registration, denied/idle wake, one user input, two turns,"
-                      " acceptance, read, reply, ack and process budget")
+                print("PASS Rust MCP, ACK, live limits, restart + resume, no repeat after read or reply,"
+                      " fresh mail wakes the original thread")
             finally:
                 process.stdin.close()
                 try:

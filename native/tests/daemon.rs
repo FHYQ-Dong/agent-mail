@@ -33,6 +33,7 @@ fn until(seconds: u64, description: &str, test: impl Fn() -> bool) {
 struct State {
     stop: AtomicBool,
     hold_upgrade: AtomicBool,
+    failure: AtomicUsize,
     upgrades: AtomicUsize,
     pulls: AtomicUsize,
     connected: AtomicUsize,
@@ -121,6 +122,8 @@ fn respond(mut stream: TcpStream, state: &State, device: &str) {
     let (status, data) = match request.split_whitespace().nth(1).unwrap() {
         "/manage/redeem" => ("201 Created", json!({})),
         "/v1/me" => ("200 OK", json!({"tenant":TENANT,"device":device})),
+        "/v1/sync" if state.failure.load(SeqCst) == 401 => ("401 Unauthorized", json!({})),
+        "/v1/sync" if state.failure.load(SeqCst) == 503 => ("503 Unavailable", json!({})),
         "/v1/sync" => ("404 Not Found", json!({"error":"not found"})),
         "/v1/messages" => {
             state.pulls.fetch_add(1, SeqCst);
@@ -243,6 +246,7 @@ fn owner_failover_reload_and_push() {
     let relay = enroll(p);
     let s = &relay.state;
     until(8, "initial restore + ready", || s.pulls.load(SeqCst) >= 2);
+    until(3, "reported WS", || network(p) == "websocket");
     let other = Mcp::with_trace(p, true);
     thread::sleep(Duration::from_millis(800));
     assert_eq!(s.upgrades.load(SeqCst), 1);
@@ -294,6 +298,7 @@ fn owner_failover_reload_and_push() {
             .all(|marker| trace.lines().any(|line| line == *marker))
     );
     until(3, "EOF disconnect", || s.connected.load(SeqCst) == 0);
+    assert_eq!(network(p), "idle");
 }
 
 #[test]
@@ -305,6 +310,7 @@ fn hung_upgrade_does_not_stall_http() {
     s.hold_upgrade.store(true, SeqCst);
     let client = Mcp::new(p);
     until(5, "blocked upgrade", || s.upgrades.load(SeqCst) > 0);
+    until(3, "reported HTTP", || network(p) == "http");
     let before = s.pulls.load(SeqCst);
     let db = rusqlite::Connection::open(PathBuf::from(p).join("agent-mail.sqlite3")).unwrap();
     db.execute("INSERT INTO sessions VALUES('x','x','x','','[]')", [])
@@ -315,4 +321,42 @@ fn hung_upgrade_does_not_stall_http() {
     let current = s.pulls.load(SeqCst);
     until(7, "5 second fallback", || s.pulls.load(SeqCst) > current);
     assert!(client.finish().is_empty());
+}
+
+fn network(root: &Path) -> serde_json::Value {
+    let output = command(root).args(["manager", "status"]).output().unwrap();
+    assert!(output.status.success());
+    serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["network"].take()
+}
+
+#[test]
+fn reports_failure_without_exposing_server_content() {
+    for (code, state) in [(401, "auth"), (503, "retry")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        assert_eq!(network(root), "unconfigured");
+        let relay = enroll(root);
+        relay.state.failure.store(code, SeqCst);
+        let client = Mcp::new(root);
+        until(5, state, || network(root) == state);
+        drop(client);
+        assert_eq!(network(root), "idle");
+        assert!(
+            command(root)
+                .args(["sync", "--pause"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(network(root), "paused");
+    }
+}
+
+#[test]
+fn invalid_config_is_reported_without_credentials() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    let _mcp = Mcp::new(path);
+    fs::write(path.join("agent-mail.sqlite3.sync.device"), b"invalid").unwrap();
+    until(5, "invalid config", || network(path) == "config-error");
 }

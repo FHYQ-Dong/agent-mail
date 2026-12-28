@@ -4,6 +4,73 @@ use ratatui::{
     widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Tabs, Wrap},
 };
 const ACTIVE: Color = Color::Cyan;
+fn wake_label(a: &App, m: &super::model::Mailbox, details: bool) -> String {
+    if !m.codex || a.model.removed {
+        return a.t("none");
+    }
+    let host = match m.host {
+        "wake-idle" | "wake-busy" => m.host,
+        _ => "wake-unseen",
+    };
+    let mut label = a.t(m.wake);
+    if m.wake == "wake-yes" && !details {
+        label = a.t(host);
+    }
+    if let (Some(q), Some((s, g))) = (&m.quota, a.model.limits) {
+        if m.wake == "wake-yes"
+            && let Some(reason) = q.reason
+        {
+            label = a.t(reason);
+            if details && q.seconds > 0 {
+                label += &format!(
+                    " · {} {:02}:{:02}",
+                    a.t("quota-retry"),
+                    q.seconds / 60,
+                    q.seconds % 60
+                );
+            }
+        }
+        if details {
+            if m.wake == "wake-yes" {
+                label += &format!("\n{}", a.t(host));
+            }
+            label += &format!(
+                "\n{} {}/{} · {} {}/{}",
+                a.t("quota-per"),
+                q.session,
+                s,
+                a.t("quota-all"),
+                q.global,
+                g
+            );
+        }
+    } else if details {
+        label += &format!("\n{}", a.t("quota-unknown"));
+    }
+    label
+}
+fn letter_status(a: &App, m: &super::model::Letter) -> String {
+    let mut labels = vec![a.t(match (m.incoming, m.state) {
+        (false, "new") => "unconfirmed",
+        (true, "read") => "review-pending",
+        _ => m.state,
+    })];
+    if m.replied {
+        labels.push(a.t("review-replied"));
+    }
+    if m.queued {
+        labels.push(a.t("review-queued"));
+    }
+    labels.join(" · ")
+}
+fn policy(a: &App, mode: u8, minutes: u16) -> String {
+    let name = a.t(&format!("policy-{mode}"));
+    if mode == 1 {
+        name
+    } else {
+        format!("{name} · {minutes} {}", a.t("policy-min"))
+    }
+}
 fn panel(title: String) -> Block<'static> {
     Block::bordered()
         .title(format!(" {title} "))
@@ -26,6 +93,11 @@ fn show_setup(f: &mut Frame, area: Rect, a: &App) {
         text.extend(Text::from(a.report.clone()).lines);
     }
     if a.preview.is_none() {
+        text.push_line(
+            format!("{}  {}", a.t("setup-terminal"), a.t(a.setup.cli.label()))
+                .cyan()
+                .bold(),
+        );
         for (label, check) in a.setup.rows() {
             let value = a.t(check.label());
             let status = match check {
@@ -77,8 +149,33 @@ pub(super) fn render(f: &mut Frame, a: &App) {
     f.render_widget(
         Line::from(vec![
             " Agent Mail ".black().on_cyan().bold(),
-            format!(" v{}   ", env!("CARGO_PKG_VERSION")).dark_gray(),
-            a.model.query.clone().yellow(),
+            if area.width >= 82 {
+                format!(" v{}   ", env!("CARGO_PKG_VERSION")).dark_gray()
+            } else {
+                " ".into()
+            },
+            {
+                let name = a.t(&format!("net-{}", a.network));
+                match a.network {
+                    "websocket" => name.green(),
+                    "auth" | "config-error" => name.red(),
+                    "retry" | "http" => name.yellow(),
+                    _ => name.dark_gray(),
+                }
+            },
+            " · ".into(),
+            match a.manager {
+                Some(true) => t("manager-on").green(),
+                Some(false) => t("manager-off").dark_gray(),
+                None => t("manager-unknown").yellow(),
+            },
+            " · ".into(),
+            match a.autostart {
+                Some(true) => t("login-on").green(),
+                Some(false) => t("login-off").dark_gray(),
+                None => t("login-unknown").yellow(),
+            },
+            format!("  {}", a.model.query).yellow(),
         ]),
         head,
     );
@@ -120,11 +217,15 @@ pub(super) fn render(f: &mut Frame, a: &App) {
                                     },
                                     msg.peer.clone().into(),
                                 ]),
-                                Line::from(msg.time.clone()).dark_gray(),
+                                Line::from(letter_status(a, msg)).dark_gray(),
                             ])
                         })
                         .collect(),
-                    b.map(|m| m.title.clone()).unwrap_or_else(|| t("history")),
+                    if a.model.pending_only {
+                        format!("{} ({})", t("review-pending"), a.model.letters.len())
+                    } else {
+                        b.map(|m| m.title.clone()).unwrap_or_else(|| t("history"))
+                    },
                 )
             } else {
                 (
@@ -143,14 +244,44 @@ pub(super) fn render(f: &mut Frame, a: &App) {
                                 ]),
                                 Line::from(format!(
                                     "{} · {}",
-                                    if m.remote { t("remote") } else { t("local") },
-                                    m.id.chars().take(8).collect::<String>()
+                                    if a.model.removed {
+                                        t("removed")
+                                    } else {
+                                        t(m.presence)
+                                    },
+                                    if m.codex && !a.model.removed {
+                                        wake_label(a, m, false)
+                                    } else {
+                                        m.id.chars().take(8).collect::<String>()
+                                    }
                                 ))
                                 .dark_gray(),
                             ])
                         })
                         .collect(),
-                    format!("{} · {}", t("sessions"), a.model.boxes.len()),
+                    if a.model.removed || a.model.online_only {
+                        format!(
+                            "{} · {}",
+                            t(if a.model.removed {
+                                "removed"
+                            } else {
+                                "online-only"
+                            }),
+                            a.model.boxes.len()
+                        )
+                    } else {
+                        format!(
+                            "{} {} · {} {}",
+                            t("sessions"),
+                            a.model.boxes.len(),
+                            t("connected"),
+                            a.model
+                                .boxes
+                                .iter()
+                                .filter(|m| crate::presence::online(m.presence))
+                                .count()
+                        )
+                    },
                 )
             };
             f.render_stateful_widget(
@@ -169,11 +300,7 @@ pub(super) fn render(f: &mut Frame, a: &App) {
                         format!(
                             "{} · {}",
                             if m.incoming { t("incoming") } else { t("out") },
-                            t(if m.state == "new" && !m.incoming {
-                                "unconfirmed"
-                            } else {
-                                m.state
-                            })
+                            letter_status(a, m)
                         ),
                         format!(
                             "{}   {}\n{}   {}\n\n{}",
@@ -198,7 +325,7 @@ pub(super) fn render(f: &mut Frame, a: &App) {
                 (
                     m.title.clone(),
                     format!(
-                        "{}{}\n{}\n{}    {}\n{}    {}\n{}    {}\n{}    {}",
+                        "{}{}\n{}{}\n{}    {}\n{}    {}\n{}    {}\n{}    {}",
                         if a.report.is_empty() {
                             String::new()
                         } else {
@@ -206,8 +333,13 @@ pub(super) fn render(f: &mut Frame, a: &App) {
                         },
                         t("id"),
                         m.id,
+                        if m.remote {
+                            String::new()
+                        } else {
+                            format!("\n{}", m.thread)
+                        },
                         t("wake-policy"),
-                        t(if m.codex { m.wake } else { "none" }),
+                        wake_label(a, m, true),
                         t("new"),
                         m.unread,
                         t("project"),
@@ -216,6 +348,8 @@ pub(super) fn render(f: &mut Frame, a: &App) {
                         m.tags
                     ),
                 )
+            } else if a.model.removed {
+                (t("removed"), t("removed-empty"))
             } else {
                 (t("sessions"), t("empty"))
             };
@@ -232,6 +366,8 @@ pub(super) fn render(f: &mut Frame, a: &App) {
             );
             if is_history {
                 "history-help"
+            } else if a.model.removed {
+                "removed-help"
             } else {
                 "sessions-help"
             }
@@ -274,8 +410,49 @@ pub(super) fn render(f: &mut Frame, a: &App) {
     f.render_widget(Line::from(t(help)).cyan(), hint);
     f.render_widget(Line::from(t("controls")).gray(), keys);
     if let Some(mode) = &a.prompt {
-        let rect = body.inner(Margin::new(2, body.height.saturating_sub(9) / 2));
+        let height = if matches!(mode, Prompt::Settings(..)) {
+            15
+        } else {
+            9
+        };
+        let rect = body.inner(Margin::new(2, body.height.saturating_sub(height) / 2));
         let (title, body, action) = match mode {
+            Prompt::Settings(mode, minutes) => {
+                let mut lines = vec![
+                    format!(
+                        "{}  {}",
+                        t("policy-current"),
+                        policy(a, a.model.policy.0, a.model.policy.1)
+                    ),
+                    String::new(),
+                ];
+                for i in 1..=3 {
+                    lines.push(format!(
+                        "{} {i}  {}",
+                        if *mode == i { "▶" } else { " " },
+                        policy(a, i, *minutes)
+                    ));
+                }
+                lines.push(t("policy-edit"));
+                lines.push(String::new());
+                let limits = a
+                    .model
+                    .limits
+                    .map(|(s, g)| format!("{s} / {g}"))
+                    .unwrap_or_else(|| "?".to_owned());
+                lines.push(format!("B  {}  {limits}", t("quota-title")));
+                lines.push(t("settings-actions"));
+                (t("settings-title"), lines.join("\n"), "settings-nav")
+            }
+            Prompt::Limits => (
+                t("quota-title"),
+                format!("{}\n{}▏", t("quota-hint"), a.input),
+                if super::parse_limits(&a.input).is_some() {
+                    "input"
+                } else {
+                    "quota-bad"
+                },
+            ),
             Prompt::Search => (t("filter"), a.input.clone(), "input"),
             Prompt::DeviceName(_) => (
                 t(if crate::device::profile::valid_name(&a.input) {
@@ -316,8 +493,62 @@ pub(super) fn render(f: &mut Frame, a: &App) {
             Prompt::Confirm(label, op) => (
                 t(label),
                 match op {
+                    Operation::Policy(mode, minutes) => format!(
+                        "{}\n{}",
+                        policy(a, *mode, *minutes),
+                        t(if *mode == 1 {
+                            "policy-stop"
+                        } else {
+                            "policy-warning"
+                        })
+                    ),
+                    Operation::Review {
+                        owner,
+                        mid,
+                        peer,
+                        remind,
+                    } => format!(
+                        "{}\n{} · {}\n{}",
+                        t(if *remind {
+                            "review-remind-note"
+                        } else {
+                            "review-ack-note"
+                        }),
+                        peer,
+                        owner,
+                        mid
+                    ),
+                    Operation::Limits(s, g) => format!(
+                        "{} {s} · {} {g}\n{}",
+                        t("quota-per"),
+                        t("quota-all"),
+                        t("quota-note")
+                    ),
+                    Operation::Autostart(_, enable) => format!(
+                        "{}\n{}",
+                        t(if *enable {
+                            "login-enable-note"
+                        } else {
+                            "login-disable-note"
+                        }),
+                        super::clean(&a.db.parent().unwrap().display().to_string())
+                    ),
+                    Operation::Manager(start) => t(if *start {
+                        "manager-start-note"
+                    } else {
+                        "manager-stop-note"
+                    }),
                     Operation::Pair(url, tenant, _) => format!("{url}\n{tenant}"),
                     Operation::Wake(_, id) => id.clone(),
+                    Operation::Mailbox { restore, id, title } => format!(
+                        "{id}\n{}\n{}",
+                        t(if *restore {
+                            "restore-note"
+                        } else {
+                            "remove-note"
+                        }),
+                        title
+                    ),
                     _ => format!("agent-mail {}", op.args().join(" ")),
                 },
                 "confirm",
@@ -370,7 +601,7 @@ mod tests {
                 assert!(screen.contains(expected), "Missing {expected} in {screen}");
             }
         }
-        app.preview = Some(true);
+        app.preview = Some(crate::tui::SetupMode::Ide);
         app.report = "Preview of setup".to_owned();
         let preview = screen(&app);
         assert!(preview.contains("Preview of setup"));
@@ -412,6 +643,94 @@ mod tests {
         assert!(app.report.is_empty());
     }
     #[test]
+    fn settings_menu_visible_and_saved_in_both_languages() {
+        for (lang, shortcut, title) in [
+            ("zh-CN", "S 设置", "当前提醒策略"),
+            ("en", "S settings", "Current policy"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agent-mail.sqlite3");
+            crate::mail::open(&path).unwrap();
+            let mut app = App::new(&path, Messages::load(Some(lang)).unwrap()).unwrap();
+            let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+            assert!(screen(&app).contains(shortcut), "{}", screen(&app));
+            app.key(key(KeyCode::Char('s'))).unwrap();
+            assert!(screen(&app).contains(title), "{}", screen(&app));
+            app.key(key(KeyCode::Char('2'))).unwrap();
+            app.key(key(KeyCode::Right)).unwrap();
+            app.key(key(KeyCode::Enter)).unwrap();
+            let Some(Prompt::Confirm(_, op)) = app.prompt.take() else {
+                panic!()
+            };
+            op.execute(&path).unwrap();
+            app.refresh().unwrap();
+            assert_eq!(app.model.policy, (2, 60));
+            app.key(key(KeyCode::Char('s'))).unwrap();
+            app.key(key(KeyCode::Char('3'))).unwrap();
+            app.key(key(KeyCode::Esc)).unwrap();
+            app.refresh().unwrap();
+            assert_eq!(app.model.policy, (2, 60));
+        }
+    }
+
+    #[test]
+    fn budget_prompt_and_blocked_mailbox() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent-mail.sqlite3");
+        let db = crate::mail::open(&path).unwrap();
+        let tid = uuid::Uuid::new_v4().to_string();
+        crate::mail::ensure_mailbox(&db, &tid, "Receiver").unwrap();
+        crate::wake::save_grants(&crate::wake::acl(&path), &[tid.clone()].into()).unwrap();
+        db.execute_batch(
+            "INSERT INTO wake_limits VALUES(1,1,60);
+            INSERT INTO native_wake_budget VALUES('r',unixepoch('subsec'));",
+        )
+        .unwrap();
+        db.execute("INSERT INTO wake_scope VALUES('r',?,'msg')", [tid])
+            .unwrap();
+        let mut app = App::new(&path, Messages::load(Some("en")).unwrap()).unwrap();
+        let shown = screen(&app);
+        assert!(
+            shown.contains("Session limit") && shown.contains("Remaining"),
+            "{shown}"
+        );
+        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE))
+            .unwrap();
+        assert_eq!(app.input, "1 60");
+        app.input = "11 60".into();
+        app.edit(KeyCode::Enter).unwrap();
+        assert!(matches!(app.prompt, Some(Prompt::Limits)));
+        app.input = "10 60".into();
+        app.edit(KeyCode::Enter).unwrap();
+        assert!(matches!(
+            app.prompt,
+            Some(Prompt::Confirm(_, Operation::Limits(..)))
+        ));
+        app.edit(KeyCode::Esc).unwrap();
+        assert_eq!(app.model.limits, Some((1, 60)));
+    }
+
+    #[test]
+    fn presence_filter_is_localized_and_reversible() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent-mail.sqlite3");
+        let db = crate::mail::open(&path).unwrap();
+        crate::mail::ensure_mailbox(&db, "deepseek:manual", "Alpha").unwrap();
+        crate::mail::ensure_mailbox(&db, "deepseek:closed", "Beta").unwrap();
+        let _live = crate::presence::bind(&db, "deepseek:manual", "connected").unwrap();
+        for (lang, label) in [("en", "Connected"), ("zh-CN", "已连接")] {
+            let mut app = App::new(&path, Messages::load(Some(lang)).unwrap()).unwrap();
+            assert!(screen(&app).contains(label));
+            app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE))
+                .unwrap();
+            assert_eq!(app.model.boxes.len(), 1);
+            assert!(screen(&app).contains("deepseek:manual"));
+            app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+                .unwrap();
+            assert_eq!(app.model.boxes.len(), 2);
+        }
+    }
+    #[test]
     fn navigates_and_masks() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("agent-mail.sqlite3");
@@ -425,6 +744,17 @@ mod tests {
             .unwrap()
         };
         assert!(screen(&app).contains("No mailbox"));
+        assert!(screen(&app).contains("Manager off"));
+        assert!(screen(&app).contains("Not paired"));
+        assert!(screen(&app).contains("Login off"));
+        press(&mut app, 'a');
+        assert!(screen(&app).contains("Start Manager at login?"));
+        app.edit(KeyCode::Esc).unwrap();
+        assert!(app.pending.is_none() && !crate::autostart::configured(&path).unwrap());
+        press(&mut app, 'm');
+        assert!(screen(&app).contains("Start background manager?"));
+        app.edit(KeyCode::Esc).unwrap();
+        assert!(app.pending.is_none() && !crate::manager::running(&path).unwrap());
         press(&mut app, '3');
         press(&mut app, 'b');
         assert!(screen(&app).contains(crate::device::DEFAULT_URL));

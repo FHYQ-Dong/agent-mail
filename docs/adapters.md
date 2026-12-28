@@ -1,5 +1,7 @@
 # Claude Code 与 DeepSeek Harness 接入
 
+> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+
 当前为本地原型。只在可信设备和隔离的目标会话中使用。所有通信方必须指定同一个 SQLite 绝对路径。首次运行先在项目根目录执行 uv sync --locked。Claude 端无需 Bun，双端模拟探针需要 Bun。
 
 ## Claude Code
@@ -22,7 +24,7 @@ claude --strict-mcp-config --mcp-config $config --dangerously-load-development-c
 
 ## DeepSeek Harness
 
-测试版本为 Scoop versions/deepseek-harness-pre 0.3.0-rc.5。Web profile 已验证插件加载，另见 [headless 真实宿主测试](dsh-live.md)。单个插件实例只允许一个明确指定的会话，需替换下面的目标 ID。以下配置仅对当前 PowerShell 及其子进程生效。
+测试版本为 Scoop versions/deepseek-harness-pre 0.3.0-rc.5。Web profile 已验证插件加载，另见 [headless 真实宿主测试](dsh-live.md)。下例使用固定绑定，需替换目标 ID。多会话请见[自动绑定和按需恢复](native-channel.md#deepseek-harness)。以下配置仅对当前 PowerShell 及其子进程生效。
 
 ```powershell
 $env:AGENT_MAIL_DATABASE = Join-Path $HOME 'agent-mail.sqlite3'
@@ -33,14 +35,14 @@ dsh web --patch $overlay --host 127.0.0.1 --port 0 --no-open
 
 --patch 是 DSH 官方的运行时插件配置层，不修改安装文件。当前 Electron 分支按 rc.5 内置 app.asar 布局解析官方 API，升级后应重测。Web 服务开启前检查 profile、目标 ID 和模型费用，避免用日常会话试投。
 
-- agent/created 绑定目标，agent/disposed 关闭子进程。未加载时不主动恢复。工具会校验 exec.agent 与注册表内对象身份，其他会话即使知道工具名称也不能借用。
+- agent/created 绑定符合条件的目标，agent/disposed 释放绑定。支持恢复的宿主可为 wakeSessions 中的普通会话保留独立监听，来信时才恢复。工具会校验 exec.agent 与注册表内对象身份，其他会话即使知道工具名称也不能借用。
 - agent_mail 工具使用 operation 和 arguments_json 两个字段。可用 list_sessions、register_session、message_history、inbox、read_message、send_message、reply_message、ack_message。例如 operation 为 list_sessions 时，arguments_json 为字符串 "{}"。
 - 消息来源为 agent-message，使用 relay 形式。senderSessionId 的 agent-mail 是外部网关占位，不能用来定位原发送者。请按邮箱 ID 和 reply_to 回复。调用 Agent.send 时使用 next-turn 并允许唤醒，AGENT_MAIL_DSH_MAX_WAKES 默认每实例最多 8 次尝试，设 0 时只使用工具。函数正常返回后插件才确认本地分派。模型是否读取、界面如何显示需另验。
 - 绑定只使用 dsh 的原生 ID 与 deepseek 命名空间，同一库中不同 DSH profile 不应复用相同 ID。插件子进程意外退出后重新打开会话或调用工具可重建连接，目前没有独立的崩溃自动拉起器。
 
 ## 通用投递语义与隔离验证
 
-适配器依赖共享服务自动生命周期。启动时保留已注册名称和标签，使用事件游标作为等待提示，实际投递以未确认的消息和 SQLite 租约为准。重启不依赖内存游标。故障时退避重连。未成功分派的租约默认 60 秒后可重试。已分派但未确认的消息默认 30 分钟后可再次提醒。没有精确一次执行保证。旧信可能触发模型用量。
+适配器依赖共享服务自动生命周期。启动时保留已注册名称和标签，使用事件游标作为等待提示，实际投递检查取读、确认、关联回复、手动提醒请求和 SQLite 租约。重启不依赖内存游标。故障时退避重连。未成功分派的租约默认 60 秒后可重试。默认[提醒策略](tui.md)下，已分派后仍未读、未确认且收件方没有关联回复的消息默认 30 分钟后可再次提醒。没有精确一次执行保证。旧信可能触发模型用量。
 
 ```powershell
 uv run --locked python -m unittest discover -s tests -q

@@ -1,5 +1,7 @@
 # 在 Windows 的 Codex 中第一次使用 Agent Mail
 
+> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.4-dev.7 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+
 > Python 历史实现与本地测试。新安装使用 [Rust 指南](scoop.md) 和 [管理版 Worker](cloudflare-deploy.md)。
 
 目标是在同一台电脑上用两个测试会话完成一次问答。先完成第 1 至 3 步，想让空闲会话自动接信再做第 4 步。只有跨设备才需要 [Cloudflare 中继](cloudflare-deploy.md)。不需要编译 vendor/codex、安装 Docker 或给扩展打补丁。

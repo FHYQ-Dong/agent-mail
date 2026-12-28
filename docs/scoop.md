@@ -1,6 +1,29 @@
-# Agent Mail 0.3.3 安装与设备配对
+# Agent Mail 安装与设备配对
+
+> Agent Mail 0.3.4-dev.7 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+
+## Windows x64 本地开发包升级
+
+在仓库根目录用 PowerShell 7 运行。第二条命令对已有的用户级 Scoop 安装使用本地升级脚本。首次安装需要 Scoop。
+
+~~~powershell
+./scripts/package-scoop.ps1
+./dist/scoop/install-scoop.ps1
+~~~
+
+升级前关闭旧 TUI，避免同时执行其他 Scoop 操作。脚本要求 shim 指向 current，数据目录链接到 persist。它校验 ZIP 哈希、保留旧版本目录并切换 current，按原状态重启 Manager。已有 MCP 可以继续运行，重新加载宿主后才会使用新版。直接使用 scoop update 时请先停止 Manager 并退出占用程序的宿主，更新后按需重启。
+
+若登录项仍指向工作区构建，用下列命令代替安装命令，在切换版本时迁移已有的匹配项。同版本调用会跳过升级。
+
+~~~powershell
+./dist/scoop/upgrade-scoop.ps1 -MigrateLoginFrom (Resolve-Path native/target/release/agent-mail.exe).Path
+~~~
+
+备份位于 Scoop 根目录的 persist/agent-mail-backups，可能包含明文邮件、设备密钥和登录项，请妥善保管。切换出错时脚本尝试恢复原版本、快捷方式和 Manager 状态，不覆盖仍有写入的邮箱。失败目录可能保留指向真实数据的 data 联接。手动恢复前先停用相关进程并备份最新数据。
 
 ## 从 GitHub 安装
+
+公开 bucket 跟随已验证的 Release。安装后用 `agent-mail --version` 核对。若尚无本文版本的资产，请从源码构建相应平台的包。
 
 ~~~powershell
 scoop bucket add agent-mail https://github.com/FHYQ-Dong/agent-mail.git
@@ -8,7 +31,7 @@ scoop install agent-mail/agent-mail
 agent-mail tui
 ~~~
 
-后续使用 `scoop update agent-mail` 更新。也可以从 [Releases](https://github.com/FHYQ-Dong/agent-mail/releases) 下载对应平台的便携包并核对 SHA256。项目采用 [MIT 许可](../LICENSE)。
+公开版后续更新前，先等任务完成并退出占用程序的宿主和 TUI，停止运行中的 Manager，再使用 `scoop update agent-mail`。也可以从 [Releases](https://github.com/FHYQ-Dong/agent-mail/releases) 下载对应平台的便携包并核对 SHA256。项目采用 [MIT 许可](../LICENSE)。
 
 ## 从 0.3.2 更新
 
@@ -33,7 +56,7 @@ agent-mail device rename "办公室电脑"
 
 ## Windows x64
 
-已有打包输出时，在项目根目录运行下面的命令。也可将 dist/scoop 中的 install-scoop.ps1、agent-mail.json 与同版本 ZIP 一起复制到另一台可信设备，在该目录运行 ./install-scoop.ps1。使用 PowerShell 7 和 Scoop，安装脚本会校验 ZIP 并生成临时本地清单。也可使用下述 GitHub bucket。
+已有打包输出时，在项目根目录运行下面的命令。也可将 dist/scoop 中的 install-scoop.ps1、upgrade-scoop.ps1、agent-mail.json 与同版本 ZIP 一起复制到另一台可信设备，在该目录运行 ./install-scoop.ps1。使用 PowerShell 7 和 Scoop，安装脚本会校验 ZIP 并生成临时本地清单。也可使用下述 GitHub bucket。
 
 ~~~powershell
 ./dist/scoop/install-scoop.ps1
@@ -48,12 +71,12 @@ Windows 发布构建优先使用 MSVC，静态链接 C 运行库。切换同一�
 
 ## Linux x86_64 与 ARM64
 
-在两个下载文件所在目录校验后解压到自己的可写目录。ARM64 请把下方的 x86_64 换成 arm64。Actions 使用 Ubuntu 24.04 原生构建，依赖 glibc、OpenSSL 3 等系统库。自行构建需 Rust、C 编译工具、pkg-config 和 OpenSSL 开发包，在仓库根目录执行 sh scripts/package-linux.sh。
+取得同版压缩包与校验文件后，在两个文件所在目录校验并解压到自己的可写目录。ARM64 请把下方的 x86_64 换成 arm64。Actions 使用 Ubuntu 24.04 原生构建，依赖 glibc、OpenSSL 3 等系统库。自行构建需 Rust、C 编译工具、pkg-config 和 OpenSSL 开发包，在仓库根目录执行 sh scripts/package-linux.sh。
 
 ~~~sh
-sha256sum -c agent-mail-0.3.3-linux-x86_64.tar.gz.sha256
+sha256sum -c agent-mail-0.3.4-dev.7-linux-x86_64.tar.gz.sha256
 mkdir -p "$HOME/.local/opt/agent-mail"
-tar -xzf agent-mail-0.3.3-linux-x86_64.tar.gz -C "$HOME/.local/opt/agent-mail"
+tar -xzf agent-mail-0.3.4-dev.7-linux-x86_64.tar.gz -C "$HOME/.local/opt/agent-mail"
 export PATH="$HOME/.local/opt/agent-mail:$PATH"
 agent-mail status
 agent-mail tui --lang en
@@ -61,10 +84,10 @@ agent-mail tui --lang en
 
 ## macOS Apple Silicon 与 Intel
 
-从同一版 Release 下载对应的 .tar.gz 与 .tar.gz.sha256。以下命令在原生终端中按 uname -m 选择 arm64 或 x86_64。用 Rosetta 启动的终端可能报告 x86_64。包内两个程序使用临时签名，未使用 Apple Developer ID 或公证。若本机安全策略不允许，核对源码后也可在装有 Rust 与 Xcode 命令行工具的 Mac 上运行 sh scripts/package-macos.sh 自行构建。
+从同一版 Release 或本地构建目录取得对应的 .tar.gz 与 .tar.gz.sha256。以下命令在原生终端中按 uname -m 选择 arm64 或 x86_64。用 Rosetta 启动的终端可能报告 x86_64。包内两个程序使用临时签名，未使用 Apple Developer ID 或公证。若本机安全策略不允许，核对源码后也可在装有 Rust 与 Xcode 命令行工具的 Mac 上运行 sh scripts/package-macos.sh 自行构建。
 
 ~~~sh
-file="agent-mail-0.3.3-macos-$(uname -m).tar.gz"
+file="agent-mail-0.3.4-dev.7-macos-$(uname -m).tar.gz"
 shasum -a 256 -c "$file.sha256" &&
   mkdir -p "$HOME/.local/opt/agent-mail" &&
   tar -xzf "$file" -C "$HOME/.local/opt/agent-mail"

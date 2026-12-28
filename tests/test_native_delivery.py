@@ -22,6 +22,40 @@ class Delivery(unittest.TestCase):
     def reopen(self):
         return NativeDelivery(Mailboxes(self.store.path), clock=lambda: self.now, lease=5, remind_after=60)
 
+    def test_live_reminder_policy(self):
+        self.store.read_message("b", self.mid)
+        with self.store.transaction() as db:
+            db.execute("UPDATE messages SET fetched_at=datetime(10000,'unixepoch')")
+            db.execute("INSERT INTO wake_policy VALUES(1,2,15)")
+        self.now = 10899
+        self.assertIsNone(self.receiver.claim("b"))
+        self.now += 1
+        self.assertEqual(self.receiver.due_threads(["b"]), ["b"])
+        self.store.send("b", "response", "2", reply_to=self.mid)
+        self.assertIsNone(self.receiver.claim("b"))
+        with self.store.transaction() as db:
+            db.execute("UPDATE messages SET stored_at=datetime(11000,'unixepoch')")
+            db.execute("UPDATE wake_policy SET mode=3")
+        self.now = 11900
+        self.assertEqual(self.receiver.claim("b")[0], self.mid)
+        self.store.ack("b", self.mid)
+        self.now += 3600
+        self.assertIsNone(self.receiver.claim("b"))
+
+    def test_active_read_and_reply_stop_reminders_across_restart(self):
+        self.store.read_message("b", self.mid)
+        second = self.store.send("a", "more", "2", target=self.box)["message_id"]
+        self.store.send("b", "response", "3", reply_to=second)
+        self.assertEqual(self.reopen().due_threads(["b"]), [])
+        self.assertIsNone(self.reopen().claim("b"))
+        with self.store.transaction() as db:
+            db.execute("INSERT INTO manual_reminders VALUES(?)", (self.mid,))
+        self.assertEqual(self.reopen().claim("b")[0], self.mid)
+        self.now += 3600
+        self.assertIsNone(self.reopen().claim("b"))
+        with self.store.reader() as db:
+            self.assertEqual(db.execute("SELECT count(acked_at) FROM messages").fetchone()[0], 0)
+
     def test_scoped_receipt(self):
         lease = self.receiver.claim("b")
         with self.assertRaises(ValueError):

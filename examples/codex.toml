@@ -1,0 +1,6 @@
+# Agent Mail 0.3.4-dev.7 · Manual MCP only. Replace USER before merging.
+[mcp_servers.session_mail]
+command = "C:/Users/USER/scoop/apps/agent-mail/current/agent-mail.exe"
+args = ["mcp"]
+startup_timeout_sec = 30
+env_vars = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"]

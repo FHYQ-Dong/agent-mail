@@ -73,9 +73,14 @@ async function envelope(input, fixed) {
 }
 
 async function syncCommand(req, tenant, device, fixed) {
-  const input = await inputJSON(req, PAGE * LIMIT)
+  const aware = req.headers.get('X-Agent-Mail-Presence') === '1'
+  const input = await inputJSON(req, PAGE * LIMIT + (aware ? PAGE * 2048 : 0))
   if (input instanceof Response) return input
-  if (!input || Object.keys(input).sort().join(',') !== 'ack,device,pull,send,tenant' ||
+  const updates = aware && input && Object.hasOwn(input, 'presence') ? input.presence : []
+  if (aware && input) delete input.presence
+  if (!Array.isArray(updates) || updates.length > PAGE ||
+      updates.some(m => typeof m?.packet !== 'string' || m.packet.length > 1800 || m.to === device) ||
+      !input || Object.keys(input).sort().join(',') !== 'ack,device,pull,send,tenant' ||
       typeof input.pull !== 'boolean' || !Array.isArray(input.send) || input.send.length > PAGE ||
       !Array.isArray(input.ack) || input.ack.length > PAGE ||
       !input.ack.every(id => typeof id === 'string' && UUID.test(id))) {
@@ -84,14 +89,17 @@ async function syncCommand(req, tenant, device, fixed) {
   // These fields are preconditions only. The bearer determines the actual queue.
   if (input.device !== device || input.tenant !== tenant) return response(403, {error:'wrong identity'})
   const send = await Promise.all(input.send.map(item => envelope(item, fixed)))
-  return send.find(item => item instanceof Response) ??
-    {action:'sync', send, ack:input.ack, pull:input.pull}
+  const presence = await Promise.all(updates.map(item => envelope(item, fixed)))
+  return [...send,...presence].find(item => item instanceof Response) ??
+    {action:'sync', send, ack:input.ack, pull:input.pull, aware, presence}
 }
 
 export function recipients(command, result) {
   if (command.action === 'send' && result.status === 201) return [command.to]
   if (command.action === 'sync' && result.status === 200) {
-    return new Set(command.send.filter((_, i) => result.data.sent[i].status === 201).map(m => m.to))
+    const targets = new Set(command.send.filter((_, i) => result.data.sent[i].status === 201).map(m => m.to))
+    for (const id of result.notify ?? []) targets.add(id)
+    return targets
   }
   return []
 }
@@ -216,6 +224,7 @@ export async function route(req, devices, dispatch, subscribe) {
 
 // Both the local simulator and Durable Object run these statements in one synchronous transaction.
 export function schema(sql) {
+  sql('CREATE TABLE IF NOT EXISTS presence (tenant TEXT, recipient TEXT, sender TEXT, id TEXT, packet TEXT, expires INTEGER, PRIMARY KEY(tenant,recipient,sender))')
   sql('CREATE TABLE IF NOT EXISTS handoffs (tenant TEXT, slot TEXT, owner TEXT, expires INTEGER, card TEXT, envelope TEXT, PRIMARY KEY(tenant,slot))')
   sql('CREATE TABLE IF NOT EXISTS invitations (tenant TEXT, device TEXT, expires INTEGER, PRIMARY KEY(tenant,device))')
   sql('CREATE TABLE IF NOT EXISTS members (tenant TEXT, device TEXT, digest TEXT NOT NULL, PRIMARY KEY(tenant,device), UNIQUE(tenant,digest))')
@@ -248,6 +257,7 @@ export function queue(sql, tenant, command, now = Date.now()) {
     return {status:201,data:{device:command.target}}
   }
   if (action === 'revoke') {
+    sql('DELETE FROM presence WHERE tenant=? AND (recipient=? OR sender=?)', tenant, command.target, command.target)
     sql('DELETE FROM invitations WHERE tenant=? AND device=?', tenant, command.target)
     sql('DELETE FROM members WHERE tenant=? AND device=?', tenant, command.target)
     return {status:200,data:{device:command.target}}
@@ -271,7 +281,17 @@ export function queue(sql, tenant, command, now = Date.now()) {
     const acked = command.ack.map(id => ({id, status:run({action:'ack', id}).status}))
     const sent = command.send.map(item => ({id:item.id, status:run(item).status}))
     const messages = command.pull ? run({action:'list'}).data.messages : []
-    return {status:200, data:{tenant, device, sent, acked, messages}}
+    const data = {tenant, device, sent, acked, messages}
+    if (!command.aware || !command.pull) return {status:200, data}
+    const notify = []
+    sql('DELETE FROM presence WHERE tenant=? AND expires<=?', tenant, now)
+    for (const m of command.presence) {
+      if (!m.staticRecipient && !sql('SELECT 1 FROM members WHERE tenant=? AND device=?', tenant, m.to).length) continue
+      sql('INSERT OR REPLACE INTO presence VALUES(?,?,?,?,?,?)', tenant, m.to, device, m.id, m.packet, now + 90000)
+      notify.push(m.to)
+    }
+    data.presence = sql('SELECT sender AS "from",id,packet FROM presence WHERE tenant=? AND recipient=? ORDER BY expires DESC LIMIT ?', tenant, device, PAGE)
+    return {status:200, data, notify}
   }
   if (action === 'send' && !command.staticRecipient &&
       !sql('SELECT 1 FROM members m LEFT JOIN invitations i USING(tenant,device) WHERE m.tenant=? AND m.device=? AND (i.expires IS NULL OR i.expires>?)', tenant, to, now).length) {

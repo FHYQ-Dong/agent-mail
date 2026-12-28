@@ -39,6 +39,7 @@ impl Check {
 #[derive(Default)]
 pub(super) struct Status {
     pub mcp: Check,
+    pub cli: Check,
     pub multi_agent: Check,
     pub wake: Check,
     pub launcher: Check,
@@ -85,11 +86,37 @@ impl Status {
             }
             Err(_) => Check::Invalid,
         };
+        let mcp = match (&doc, &exe) {
+            (Some(doc), Ok(exe)) => mcp_check(doc, exe, db),
+            _ => Check::Invalid,
+        };
+        let home_env = doc
+            .as_ref()
+            .and_then(|doc| doc.get("mcp_servers"))
+            .and_then(|servers| servers.get("session_mail"))
+            .and_then(|mail| mail.get("env"))
+            .and_then(|vars| vars.get(crate::wake_bridge::control::SETTING));
+        let cli = match home_env {
+            None => Check::Disabled,
+            Some(_) if !matches!(mcp, Check::Ready) => mcp,
+            Some(h)
+                if !h
+                    .as_str()
+                    .is_some_and(|s| Some(Path::new(s)) == home.as_deref().ok()) =>
+            {
+                Check::Data
+            }
+            Some(_)
+                if matches!(feature("multi_agent_v2"), Check::Ready)
+                    && matches!(feature("wake_on_agent_messages"), Check::Ready) =>
+            {
+                Check::Ready
+            }
+            _ => Check::Disabled,
+        };
         Self {
-            mcp: match (&doc, &exe) {
-                (Some(doc), Ok(exe)) => mcp_check(doc, exe, db),
-                _ => Check::Invalid,
-            },
+            mcp,
+            cli,
             multi_agent: feature("multi_agent_v2"),
             wake: feature("wake_on_agent_messages"),
             launcher,
@@ -226,6 +253,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join("agent-mail.sqlite3");
         let mut cfg = wake::Launch {
+            cap: None,
             budget: 2,
             hourly: 3,
             binary: tmp.path().join("codex"),

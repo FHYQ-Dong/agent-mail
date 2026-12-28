@@ -1,5 +1,50 @@
 # Agent Mail 通信验证记录
 
+## 0.3.4-dev.7 · 安装、升级与重载
+
+Windows x64 静态 CRT 构建通过 74 项 Rust 常规测试。另行运行的本地 Wrangler 双设备配对探针通过。Python 测试通过 77 项，Worker 和 DSH 的 Bun 测试通过 34 项。
+
+- [三端配置样例](../examples/README.md)中的 Codex TOML 和 Claude Code JSON 已解析，DSH YAML 替换为本地测试路径后通过 `dsh web --patch <补丁路径> --dump-config` 检查。
+- 使用 `uv run --locked python scripts/probe_scoop_upgrade.py <dev.6程序> --legacy <dev.1程序>` 在隔离目录验证升级与回滚，覆盖 Manager、邮箱、快照和运行中的 MCP。
+- 使用 `uv run --locked python scripts/rust_wake_probe.py --exe native/target/release/agent-mail.exe --codex <codex.exe路径>` 验证真实 Codex App Server 与模拟模型。恢复原线程后，已读或已回复的旧信没有重复唤醒，新信正常触发。运行中修改限额和 ACK 也通过检查。
+
+下方记录保留当时使用的版本、命令和校验值。当前安装步骤见[安装与使用指南](getting-started.md)。
+
+## 0.3.4-dev.5 · 取读与重载
+
+Windows x64 静态 CRT 常规 Rust 测试 72 项通过，另有独立 Wrangler 双设备配对通过。两个数据库连接并发领取同一手动提醒，只有一个获得租约。中英文伪终端在隔离库验证待确认筛选、取消、提醒排队、完成、事件写入和原取读时间保留。
+
+运行 `uv run --locked python scripts/rust_wake_probe.py --exe native/target/release/agent-mail.exe`。真实 Codex App Server 搭配本地模拟模型，重启后恢复原线程，已读未确认和已回复的旧信没有新增唤醒尝试，新信正常触发。
+
+## 0.3.4-dev.4 · Codex 滚动唤醒限额
+
+Windows x64 静态 CRT 常规 Rust 测试 70 项通过，额外的本地 Wrangler 配对测试通过。隔离的中英文伪终端均使用 B、Ctrl+U、3 17、Enter、Y 保存并通过 CLI 读回。
+
+`uv run --locked python scripts/rust_wake_probe.py --exe native/target/release/agent-mail.exe` 使用真实 Codex App Server 和回环模拟模型，验证单会话额度耗尽、宿主空闲、等待秒数以及同进程调高额度后继续处理积压邮件。滚动一小时恢复由测试库调整时间戳验证。
+
+## 0.3.4-dev.3 · Windows 本机开发包
+
+2026-12-28 在 Windows x64 使用静态 CRT 发布构建，常规 Rust 测试 65 项通过，另用本地 Wrangler 单独运行双设备配对测试通过。安装版中英文 TUI 在 100 × 28 伪终端及空白数据目录下显示未配对、管理器停止、自启关闭。
+
+用 `uv run --locked python scripts/probe_scoop_upgrade.py <dev.2-exe> --legacy <dev.1-exe>` 验证隔离目录下 dev.1 升级、dev.2 管理器停止和运行中升级、注入故障后回滚。四项均检查了原 MCP 响应、测试邮箱、SQLite 快照和管理器状态。Windows 登录项已核对路径和参数，未执行注销登录测试。
+
+## 0.3.4-dev.2 · 邮箱注销和按需启动
+
+2026-12-27 在 Windows x64 验证 MSVC 构建和本地 ZIP。Rust 常规测试串行通过 56 项。另用本机 Wrangler 单独运行双设备测试。Python 75 项通过，Ruff 和 Rust 格式检查通过。测试均使用隔离数据，宿主探针使用回环模拟模型。
+
+- **注销和恢复**。在 conhost 中核对 Delete 后取消、确认注销、X 查看、U 恢复，恢复后邮箱 UUID 相同。测试覆盖历史保留、禁止自动重新登记、撤销唤醒和单独共享、拒绝旧地址投递，以及对端同步后的目录更新。没有更改日常邮箱。
+- **普通 Codex**。用[普通终端探针](rust-wake.md)的 `--plain` 直接启动原版 Codex CLI 0.180.0。三次启动覆盖未授权、空闲、忙碌等待和退出后补收。5 轮中只有 2 条用户输入，其余 3 轮均有宿主接受、取读、关联回复和业务确认记录。使用零卸载延迟，检查每次终端退出后接收锁已释放。另用多个 MCP 进程验证接管，最后一个开启接收的进程退出后只用工具的 MCP 不占接收锁。VS Code 启动器的 stdio 探针通过。
+- **Claude Code**。用[用户配置探针](native-channel.md)将 mail 持久注册到临时用户目录，连续两次正常运行 `claude -p`。两次都有 MCP 工具，邮箱绑定分别指向对应的原生会话。未验证交互式 Channel 自动唤醒。
+- **DeepSeek Harness**。在 0.3.0-rc.5 的临时 headless 配置文件保存单会话插件绑定，恢复时没有传插件参数。第 2 轮忙碌期间等待，第 3 轮取信、回复和确认。原环境变量方式也通过。未验证 web 配置、任意新会话自动绑定或在线模型。
+
+## 0.3.4-dev.1 · Codex CLI 唤醒和会话登记
+
+2026-12-27 在 Windows x64 使用 MSVC 发布构建、原版 Codex CLI 0.180.0、conhost 和回环模拟模型完成[终端验收](rust-wake.md)。分别使用已配置的 MCP 和临时加载的 MCP。临时配置测试仅对指定测试工具的审批提示模拟按键。
+
+每组启动三次。新建会话后先验证未授权不触发，再授权并完成空闲唤醒。按 UUID 恢复后在用户轮次进行中投递，确认等待当前轮结束。退出后投递，使用 resume --last 恢复并处理积压。每组 5 轮任务含 2 条用户输入，3 次原生 Agent 消息均有宿主接受记录、取读、关联回复和业务确认。三次退出后测试进程组均清空。未用在线模型，也未在两台物理设备上重新验证。
+
+登记测试覆盖 SQLite 独有记录、JSONL 旧名称、同名 UUID、子代理、归档及损坏索引回退。另在 Windows 使用独立临时邮箱和本机只读 Codex 索引核对真实 TUI 的候选列表，未进行登记或授权。VS Code 原有 stdio 启动器的隔离探针通过。
+
 ## 0.3.3 · 同租户发现和双端确认
 
 Windows MSVC 正式构建通过常规 Rust 测试和单独运行的双设备测试。另通过 Python 75 项和 Bun 22 项。TUI 回归覆盖 54×14 中英文布局、同名设备、共享范围、确认及重复按键。以下探针使用回环地址、临时 Worker、临时租户与独立的本地密钥，不需要正式站点凭据。$wr 为 Wrangler 的 bin/wrangler.js 绝对路径。

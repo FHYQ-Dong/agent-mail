@@ -123,7 +123,7 @@ fn isolated_peer_roundtrip() -> Result<()> {
             "Requires isolated local Worker"
         );
     }
-    let left = crate::mail::open(&a)?;
+    let mut left = crate::mail::open(&a)?;
     let right = crate::mail::open(&b)?;
     let one = add_box(&left, "A")?;
     add_box(&left, "Private")?;
@@ -195,5 +195,44 @@ fn isolated_peer_roundtrip() -> Result<()> {
         )?,
         1
     );
+    use crate::mail::registration::{Action as Registration, manage};
+    let visible = |db: &Connection, id: &str| -> Result<bool> {
+        Ok(crate::mail::sessions(db, "")?["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["mailbox_id"] == id))
+    };
+    assert!(visible(&right, &one)?);
+    manage(
+        &a,
+        &mut left,
+        Registration::Remove {
+            mailbox: one.clone(),
+            yes: true,
+        },
+    )?;
+    sync(&a)?;
+    sync(&b)?;
+    assert!(!visible(&left, &one)? && !visible(&right, &one)?);
+    assert!(discover(&a)?[0].trusted);
+    assert!(right.execute(
+        "INSERT INTO messages(id,sender,recipient,body,request_id) VALUES(?,?,?,'blocked','late')",
+        params![Uuid::new_v4().to_string(),two,one],
+    ).is_err());
+    for db in [&left, &right] {
+        assert_eq!(count(db, "SELECT count(*) FROM messages")?, 2);
+    }
+    manage(
+        &a,
+        &mut left,
+        Registration::Restore {
+            mailbox: one.clone(),
+            yes: true,
+        },
+    )?;
+    sync(&a)?;
+    sync(&b)?;
+    assert!(visible(&left, &one)? && !visible(&right, &one)?);
     Ok(())
 }

@@ -1,4 +1,5 @@
 """Offline Claude Code -p smoke check. Only the protocol peer is simulated."""
+import argparse
 import json
 import os
 import shutil
@@ -41,7 +42,56 @@ class Mock(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def native_profile(exe):
+    """Exercise normal launches after a single user-scope install in an isolated home."""
+    with tempfile.TemporaryDirectory(prefix="am-cc-") as temp, ThreadingHTTPServer(("127.0.0.1", 0), Mock) as api:
+        root = Path(temp)
+        profile = root / "profile"
+        profile.mkdir()
+        binary = shutil.copy(exe.resolve(strict=True), root)
+        keep = {"SYSTEMROOT", "WINDIR", "OS", "TEMP", "TMP", "PATH", "USERNAME", "COMSPEC", "PATHEXT",
+                "PROGRAMFILES", "PROGRAMFILES(X86)", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"}
+        env = {k: v for k, v in os.environ.items() if k.upper() in keep}
+        env.update(CLAUDE_CONFIG_DIR=str(profile), APPDATA=str(root / "roaming"), LOCALAPPDATA=str(root / "local"),
+                   HOME=temp, USERPROFILE=temp, ANTHROPIC_API_KEY="local-test-only",
+                   ANTHROPIC_BASE_URL=f"http://127.0.0.1:{api.server_port}", ENABLE_TOOL_SEARCH="false",
+                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", NO_PROXY="127.0.0.1,localhost")
+
+        def run(*args):
+            return subprocess.run(["claude", *args], env=env, cwd=temp, capture_output=True,
+                                  timeout=50, check=True)
+
+        api.names = set()
+        threading.Thread(target=api.serve_forever, daemon=True).start()
+        try:
+            run("mcp", "add", "--scope", "user", "mail", "--", binary, "channel", "--max-notifications", "0")
+            expected = set()
+            for _ in range(2):
+                session = str(uuid.uuid4())
+                api.names.clear()
+                proc = run("-p", "--no-session-persistence", "--session-id", session, "--", "Return LOCAL-OK")
+                if b"LOCAL-OK" not in proc.stdout or "mcp__mail__read_message" not in api.names:
+                    raise RuntimeError("Claude did not load the saved mail server")
+                if any("__host_" in n for n in api.names):
+                    raise RuntimeError("Exposed host-only tools")
+                expected.add("claude-code:" + session)
+                conn = sqlite3.connect(root / "data" / "agent-mail.sqlite3")
+                try:
+                    if {r[0] for r in conn.execute("SELECT thread FROM sessions")} != expected:
+                        raise RuntimeError("Unexpected Claude mailbox identity")
+                finally:
+                    conn.close()
+        finally:
+            api.shutdown()
+        print("PASS: real Claude Code loaded the saved Rust MCP twice with distinct session IDs, local mock")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-profile", type=Path, help="Test an isolated saved MCP configuration with Rust")
+    options = parser.parse_args()
+    if options.native_profile:
+        return native_profile(options.native_profile)
     with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Mock) as api:
         api.names = set()
         threading.Thread(target=api.serve_forever, daemon=True).start()
