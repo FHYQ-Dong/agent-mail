@@ -1,6 +1,6 @@
 # Agent Mail 安装与设备配对
 
-> Agent Mail 0.3.5 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+> Agent Mail 0.3.6 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
 
 <a id="bucket"></a>
 
@@ -14,7 +14,7 @@ scoop install agent-mail/agent-mail
 agent-mail --version
 ~~~
 
-显示 `agent-mail 0.3.5` 后运行 `agent-mail setup --auto`，再[重载客户端](getting-started.md#reload)。只接入一个客户端时按 [Codex](getting-started.md#codex)、[Claude Code](getting-started.md#cc) 或 [DSH](getting-started.md#dsh) 的说明操作。在线唤醒可能消耗模型额度。
+显示 `agent-mail 0.3.6` 后运行 `agent-mail setup --auto`，再[重载客户端](getting-started.md#reload)。只接入一个客户端时按 [Codex](getting-started.md#codex)、[Claude Code](getting-started.md#cc) 或 [DSH](getting-started.md#dsh) 的说明操作。在线唤醒可能消耗模型额度。
 
 希望自选目录时使用[自解压安装程序](getting-started.md#selfextract)。双击 EXE，选择目录并点击 **安装并配置** 即可。只解压文件时用[便携 ZIP](getting-started.md#portable)。同一台电脑建议固定一种安装方式，避免不同的客户端连接到不同数据库。
 
@@ -30,7 +30,7 @@ agent-mail --version
 
 用 `agent-mail --version` 和 `agent-mail status` 核对版本与数据路径。未加入 PATH 的用户在安装目录使用 `./agent-mail.exe` 代替 `agent-mail`。
 
-**从旧版白名单升级到 0.3.5** 时，在重载前执行 `agent-mail wake default`。旧名单内的 UUID 保持明确允许，名单外的在线会话在 `online` 策略下也可能被唤醒。只允许名单内的会话时运行 `agent-mail wake default manual`。需要自动通知的 CC、DSH 邮箱也要单独允许。修改后旧接收端无法读取新格式。
+**从旧版白名单升级到 0.3.6** 时，在重载前执行 `agent-mail wake default`。旧名单内的 UUID 保持明确允许，名单外的在线会话在 `online` 策略下也可能被唤醒。只允许名单内的会话时运行 `agent-mail wake default manual`。需要自动通知的 CC、DSH 邮箱也要单独允许。修改后旧接收端无法读取新格式。
 
 此前只安装了程序时，先[接入客户端](getting-started.md#auto)。已接入的用户直接重开客户端。VS Code 要在每个窗口执行 `Developer: Reload Window`。
 
@@ -48,15 +48,15 @@ agent-mail --version
 
 | 文件 | 用途 |
 |---|---|
-| `dist/windows/agent-mail-0.3.5-windows-x64-selfextract.exe` | 图形安装，内嵌同版 ZIP，运行时不依赖 Scoop、PowerShell 或 Python |
-| `dist/scoop/agent-mail-0.3.5-windows-x64.zip` | 便携版，供 Scoop 分发 |
+| `dist/windows/agent-mail-0.3.6-windows-x64-selfextract.exe` | 图形安装，内嵌同版 ZIP，运行时不依赖 Scoop、PowerShell 或 Python |
+| `dist/scoop/agent-mail-0.3.6-windows-x64.zip` | 便携版，供 Scoop 分发 |
 
 已有匹配的 ZIP 和本地清单时，运行 `./scripts/package-selfextract.ps1` 即可单独生成安装器。它会检查 ZIP 的 SHA256，用 Windows .NET Framework 的 C# 编译器生成单文件 EXE。安装器以当前用户身份运行，不请求提权。自动配置和冲突处理复用 Rust 客户端的 `setup --auto`。
 
 以下命令在临时用户目录中测试安装、配置、重试和升级回滚，跳过写入用户 PATH。需要生成窗口预览时，可在桌面处于解锁状态时附加 `-Screenshots dist/installer-preview`。
 
 ~~~powershell
-./scripts/test-selfextract.ps1 -Installer dist/windows/agent-mail-0.3.5-windows-x64-selfextract.exe
+./scripts/test-selfextract.ps1 -Installer dist/windows/agent-mail-0.3.6-windows-x64-selfextract.exe
 ~~~
 
 Windows 客户端构建优先使用 MSVC x64 和 Windows SDK。缺少时脚本尝试 `stable-x86_64-pc-windows-gnu` 和 GCC。指定 `-Toolchain msvc` 可要求使用 MSVC。脚本不切换默认 Rust 工具链。
@@ -88,14 +88,14 @@ agent-mail device rename "办公室电脑"
 取得同版压缩包与校验文件后，在两个文件所在目录校验并解压到自己的可写目录。ARM64 请把下方的 x86_64 换成 arm64。Actions 使用 Ubuntu 24.04 原生构建，依赖 glibc、OpenSSL 3 等系统库。自行构建需 Rust、C 编译工具、pkg-config 和 OpenSSL 开发包，在仓库根目录执行 sh scripts/package-linux.sh。
 
 ~~~sh
-sha256sum -c agent-mail-0.3.5-linux-x86_64.tar.gz.sha256
+sha256sum -c agent-mail-0.3.6-linux-x86_64.tar.gz.sha256
 mkdir -p "$HOME/.local/opt/agent-mail"
-tar -xzf agent-mail-0.3.5-linux-x86_64.tar.gz -C "$HOME/.local/opt/agent-mail"
+tar -xzf agent-mail-0.3.6-linux-x86_64.tar.gz -C "$HOME/.local/opt/agent-mail"
 export PATH="$HOME/.local/opt/agent-mail:$PATH"
 agent-mail --version
 ~~~
 
-显示 `agent-mail 0.3.5` 后继续[一键接入](getting-started.md#auto)。PATH 设置只影响当前终端。
+显示 `agent-mail 0.3.6` 后继续[一键接入](getting-started.md#auto)。PATH 设置只影响当前终端。
 
 <a id="macos"></a>
 ## macOS Apple Silicon 与 Intel
@@ -103,7 +103,7 @@ agent-mail --version
 从同一版 Release 或本地构建目录取得对应的 .tar.gz 与 .tar.gz.sha256。以下命令在原生终端中按 uname -m 选择 arm64 或 x86_64。用 Rosetta 启动的终端可能报告 x86_64。包内两个程序使用临时签名，未使用 Apple Developer ID 或公证。若本机安全策略不允许，核对源码后也可在装有 Rust 与 Xcode 命令行工具的 Mac 上运行 sh scripts/package-macos.sh 自行构建。
 
 ~~~sh
-file="agent-mail-0.3.5-macos-$(uname -m).tar.gz"
+file="agent-mail-0.3.6-macos-$(uname -m).tar.gz"
 shasum -a 256 -c "$file.sha256" &&
   mkdir -p "$HOME/.local/opt/agent-mail" &&
   tar -xzf "$file" -C "$HOME/.local/opt/agent-mail"
@@ -111,7 +111,7 @@ export PATH="$HOME/.local/opt/agent-mail:$PATH"
 agent-mail --version
 ~~~
 
-显示 `agent-mail 0.3.5` 后继续[一键接入](getting-started.md#auto)。PATH 设置只影响当前终端。
+显示 `agent-mail 0.3.6` 后继续[一键接入](getting-started.md#auto)。PATH 设置只影响当前终端。
 
 默认使用程序旁的 data/agent-mail.sqlite3。Scoop 持久化 data，更新时保留该目录。要自定义位置，在每个命令的子命令前指定相同的 --data-dir 绝对路径。Windows 用当前用户 DPAPI 保护设备密钥与凭据。Linux 主密钥位于 XDG_CONFIG_HOME 下的 agent-mail/storage.key，默认 ~/.config/agent-mail/storage.key，权限 0600。备份时保护好密钥和数据目录，本地数据库含明文。两台设备应分别初始化。
 

@@ -27,6 +27,7 @@ jobs:
         shell: pwsh
         run: |
           $env:RUSTFLAGS='-Ctarget-feature=+crt-static'
+          Get-ItemPropertyValue -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage' -Name ACP | ForEach-Object { "Windows ANSI code page: $_" }
           cargo test --manifest-path native/Cargo.toml --locked --release
           if ($LASTEXITCODE) { throw 'Tests failed' }
           ./scripts/package-scoop.ps1 -Toolchain msvc -ReleaseBase "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:APP_VERSION"

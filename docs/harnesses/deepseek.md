@@ -1,6 +1,6 @@
 # DeepSeek 接入调研
 
-> 历史调研，以下结论对应当时的宿主和测试环境。Agent Mail 0.3.5 当前接入见[安装指南](../getting-started.md)和[配置样例](../../examples/README.md)。
+> 历史调研，以下结论对应当时的宿主和测试环境。Agent Mail 0.3.6 当前接入见[安装指南](../getting-started.md)和[配置样例](../../examples/README.md)。
 
 > 本文保留初期调研，后续实现与运行验证见 [适配器接入](../adapters.md)。
 

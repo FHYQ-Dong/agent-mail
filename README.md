@@ -13,7 +13,7 @@
 
 ## 快速开始
 
-1. **安装 Agent Mail**　按[安装指南](docs/getting-started.md#install)选择 Windows、Linux 或 macOS 的安装方式。以下步骤适用于 0.3.5。使用 Scoop 时请先运行 `agent-mail --version` 核对版本，旧版用户请查看[升级说明](docs/scoop.md#upgrade)。
+1. **安装 Agent Mail**　按[安装指南](docs/getting-started.md#install)选择 Windows、Linux 或 macOS 的安装方式。以下步骤适用于 0.3.6。使用 Scoop 时请先运行 `agent-mail --version` 核对版本，旧版用户请查看[升级说明](docs/scoop.md#upgrade)。
 2. **接入客户端**　如果已经完成“安装并配置”，直接进入下一步。否则运行 `agent-mail setup --auto`，自动配置检测到的客户端。只想接入一个客户端时，查看 [Codex](docs/getting-started.md#codex)、[Claude Code](docs/getting-started.md#cc) 或 [DSH](docs/getting-started.md#dsh) 的单独配置步骤。
 3. **查看在线会话**　重新打开已配置的客户端。使用 VS Code 时，在命令面板执行 `Developer: Reload Window`。打开两个会话，在其中一个输入下面这句话。
 

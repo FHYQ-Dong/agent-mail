@@ -1,6 +1,6 @@
 # Codex 唤醒与单机通信验收
 
-> Agent Mail 0.3.5 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+> Agent Mail 0.3.6 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
 
 ## 哪些消息经过 Worker
 
@@ -17,7 +17,7 @@ uv run --offline --locked python scripts/same_mcp_probe.py --exe native/target/r
 也可以将 Linux 发行包挂载到完全断网的 Docker 容器内运行相同的探针。需要本机已有 python:3.11-slim 镜像。
 
 ~~~powershell
-$archive = (Resolve-Path dist/linux/agent-mail-0.3.5-linux-x86_64.tar.gz).Path
+$archive = (Resolve-Path dist/linux/agent-mail-0.3.6-linux-x86_64.tar.gz).Path
 $probe = (Resolve-Path scripts/same_mcp_probe.py).Path
 docker run --rm --pull=never --network none --cap-drop ALL --read-only --tmpfs /tmp:exec,mode=1777 --user 65534:65534 -e HOME=/tmp -w /tmp -v "${archive}:/archive.tar.gz:ro" -v "${probe}:/probe.py:ro" python:3.11-slim sh -ec 'tar xzf /archive.tar.gz agent-mail; python /probe.py --exe /tmp/agent-mail'
 ~~~
@@ -48,7 +48,7 @@ Windows 与无网络 Linux 容器均通过 0.2.1 单 MCP 测试。0.3.0 的 GitH
 ~~~powershell
 $site = 'mail.example.com'
 $codex = (Get-Command codex.exe).Source
-./scripts/public-probe.ps1 -Domain $site -LinuxArchive dist/linux/agent-mail-0.3.5-linux-x86_64.tar.gz -Codex $codex
+./scripts/public-probe.ps1 -Domain $site -LinuxArchive dist/linux/agent-mail-0.3.6-linux-x86_64.tar.gz -Codex $codex
 ~~~
 
 Linux 发送端通过自身的 MCP 查询新会话、发送问题和读取关联回信，Windows 不挂载该设备的数据库或私钥。接收端启动实际 Codex App Server，使用隔离的 CODEX_HOME 和回环模拟模型。测试分别检查目标邮箱落库、未授权阶段保持空闲、授权后第二轮自动处理、发送端收到确认和关联回复、thread/read 中仅一条用户输入。通过与否不取决于模型最终可见文本。

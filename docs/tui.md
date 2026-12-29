@@ -1,6 +1,6 @@
 # Agent Mail TUI · 终端控制台
 
-> Agent Mail 0.3.5 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+> Agent Mail 0.3.6 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
 
 ## 一键配置与在线唤醒
 

@@ -1,6 +1,6 @@
 # Rust 版 Codex 自动唤醒
 
-> Agent Mail 0.3.5 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+> Agent Mail 0.3.6 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
 
 Windows、Linux 和 macOS 使用同一份 Rust 代码。安装包内的 agent-mail 与 agent-mail-codex 两个入口都要保留。各启动方式共用本机邮箱、唤醒授权、投递租约和滚动小时预算。自动唤醒可能消耗模型额度。
 

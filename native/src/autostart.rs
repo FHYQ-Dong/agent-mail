@@ -1,4 +1,6 @@
 //! Per-user login registration. Independent of the current manager process.
+#[cfg(windows)]
+mod shortcut;
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -146,38 +148,12 @@ impl Entry {
 
     #[cfg(windows)]
     fn shortcut(&self, file: &Path, create: bool) -> Result<()> {
-        use std::{os::windows::process::CommandExt, process::Command};
-        let ps = PathBuf::from(std::env::var_os("SystemRoot").context("Missing SystemRoot")?)
-            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
         let data = self.data.to_str().unwrap();
         ensure!(!data.contains('"'), "Unsupported data path");
         // A final backslash must be doubled before the closing quote (drive root).
         let suffix = if data.ends_with('\\') { "\\" } else { "" };
         let args = format!("--data-dir \"{data}{suffix}\" manager start");
-        let result=Command::new(ps).creation_flags(0x08000000)
-            .env("AM_LINK",file).env("AM_PROGRAM",&self.exe).env("AM_ARGS",args)
-            .env("AM_CREATE",if create {"1"} else {"0"})
-            .args(["-NoLogo","-NoProfile","-NonInteractive","-Command",r#"
-$ErrorActionPreference='Stop'
-$shell=New-Object -ComObject WScript.Shell
-$mark='Agent Mail Manager (login v1)'
-if ($env:AM_CREATE -eq '1') {
-    $link=$shell.CreateShortcut($env:AM_LINK)
-    $link.TargetPath=$env:AM_PROGRAM
-    $link.Arguments=$env:AM_ARGS
-    $link.Description=$mark
-    $link.WindowStyle=7
-    $link.Save()
-}
-$check=$shell.CreateShortcut($env:AM_LINK)
-if ($check.Description -cne $mark -or $check.TargetPath -ne $env:AM_PROGRAM -or $check.Arguments -cne $env:AM_ARGS) {exit 2}
-"#]).output()?;
-        ensure!(
-            result.status.success(),
-            "Cannot create or verify Agent Mail shortcut: {}",
-            file.display()
-        );
-        Ok(())
+        shortcut::write_or_verify(file, &self.exe, &args, create)
     }
 
     #[cfg(all(not(windows), not(target_os = "macos")))]
@@ -229,6 +205,26 @@ if ($check.Description -cne $mark -or $check.TargetPath -ne $env:AM_PROGRAM -or 
     }
 }
 
+/// Stage a verified replacement for upgrade-scoop.ps1 without changing Startup.
+#[cfg(windows)]
+pub fn prepare_login(
+    startup: PathBuf,
+    backup: PathBuf,
+    previous: PathBuf,
+    target: PathBuf,
+    data: PathBuf,
+) -> Result<()> {
+    let old = Entry::new(startup, previous, data.clone())?;
+    let new = Entry::new(backup.clone(), target, data)?;
+    ensure!(old.present()?, "Missing managed login shortcut");
+    let saved = backup.join("login.lnk");
+    let mut copy = fs::File::create_new(&saved)?;
+    std::io::copy(&mut fs::File::open(&old.file)?, &mut copy)?;
+    drop(copy);
+    old.shortcut(&saved, false)?;
+    new.apply(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,7 +232,7 @@ mod tests {
     fn roundtrip_is_scoped_and_preserves_unrelated_files() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().join("login");
-        let data = tmp.path().join("中文 & local 100% $data");
+        let data = tmp.path().join("中文 한글 हिन्दी 🌐 & local 100% $data");
         fs::create_dir(&data)?;
         let exe = std::env::current_exe()?;
         let entry = Entry::new(root.clone(), exe.clone(), data)?;
@@ -254,6 +250,55 @@ mod tests {
         assert!(entry.apply(true).is_err());
         assert!(entry.apply(false).is_err());
         assert_eq!(fs::read(&entry.file)?, b"foreign");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preserves_shortcuts_with_other_targets_or_arguments() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let exe = tmp.path().join("程序 한글 🌐.exe");
+        fs::write(&exe, b"placeholder")?;
+        let mut entry = Entry::new(tmp.path().to_owned(), exe.clone(), tmp.path().to_owned())?;
+        entry.apply(true)?;
+        let bytes = fs::read(&entry.file)?;
+        let target = std::env::current_exe()?;
+        let backup = tempfile::tempdir()?;
+        prepare_login(
+            tmp.path().into(),
+            backup.path().into(),
+            exe.clone(),
+            target.clone(),
+            entry.data.clone(),
+        )?;
+        let staged = Entry::new(backup.path().into(), target.clone(), entry.data.clone())?;
+        staged.shortcut(&staged.file, false)?;
+        assert_eq!(fs::read(backup.path().join("login.lnk"))?, bytes);
+        let rejected = tempfile::tempdir()?;
+        assert!(
+            prepare_login(
+                tmp.path().into(),
+                rejected.path().into(),
+                target,
+                exe.clone(),
+                entry.data.clone()
+            )
+            .is_err()
+        );
+        assert!(
+            !rejected
+                .path()
+                .join(entry.file.file_name().unwrap())
+                .exists()
+        );
+        entry.exe = std::env::current_exe()?;
+        assert!(format!("{:#}", entry.apply(false).unwrap_err()).contains("TargetPath"));
+        entry.exe = exe;
+        entry.data.push("other");
+        for enable in [true, false] {
+            assert!(format!("{:#}", entry.apply(enable).unwrap_err()).contains("Arguments"));
+            assert_eq!(fs::read(&entry.file)?, bytes);
+        }
         Ok(())
     }
 }

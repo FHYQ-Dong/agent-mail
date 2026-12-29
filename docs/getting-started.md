@@ -1,10 +1,10 @@
 # Agent Mail 从零安装与使用
 
-这份指南以 **Agent Mail 0.3.5** 为准。可以只接入一种宿主，也可以让 Codex、Claude Code（CC）和 DeepSeek Harness（DSH）互发消息。先在同一台电脑上用两个新会话完成收发，再考虑跨设备。**同机使用无需中继服务、Docker、Python 或后台管理器。** 各 AI 宿主仍需自己的登录或模型配置。
+这份指南以 **Agent Mail 0.3.6** 为准。可以只接入一种宿主，也可以让 Codex、Claude Code（CC）和 DeepSeek Harness（DSH）互发消息。先在同一台电脑上用两个新会话完成收发，再考虑跨设备。**同机使用无需中继服务、Docker、Python 或后台管理器。** 各 AI 宿主仍需自己的登录或模型配置。
 
 [安装 Agent Mail](#install) · [Codex](#codex) · [Claude Code](#cc) · [DeepSeek Harness](#dsh) · [第一次收发](#test) · [日常使用](#daily) · [跨设备](#sync) · [排障和撤销](#trouble)
 
-**已经安装？** 在终端运行 `agent-mail --version`。如果显示 `agent-mail 0.3.5`，直接去[一键接入](#auto)。已经配置好的客户端可以跳到[第一次收发](#test)。旧版用户先看[升级与授权](scoop.md#upgrade)。
+**已经安装？** 在终端运行 `agent-mail --version`。如果显示 `agent-mail 0.3.6`，直接去[一键接入](#auto)。已经配置好的客户端可以跳到[第一次收发](#test)。旧版用户先看[升级与授权](scoop.md#upgrade)。
 
 需要单独配置某个宿主、编辑 YAML 或指定代理时，查看[高级配置](advanced-setup.md)。
 
@@ -24,11 +24,11 @@ scoop install agent-mail/agent-mail
 agent-mail --version
 ```
 
-确认版本为 `0.3.5` 后，去[一键接入](#auto)。如果[公开清单](../bucket/agent-mail.json)仍低于 `0.3.5`，请等 bucket 更新后再执行新版接入命令。已有 Scoop 安装时不要往其 `current` 目录解压另一份程序。
+确认版本为 `0.3.6` 后，去[一键接入](#auto)。如果[公开清单](../bucket/agent-mail.json)仍低于 `0.3.6`，请等 bucket 更新后再执行新版接入命令。已有 Scoop 安装时不要往其 `current` 目录解压另一份程序。
 
 <a id="selfextract"></a>
 
-**使用图形界面安装。** 只需 `agent-mail-0.3.5-windows-x64-selfextract.exe` 一个文件。发布后可从[发行页面](https://github.com/FHYQ-Dong/agent-mail/releases)下载，也可[从源码生成](scoop.md#build)。安装程序使用 Windows 的 .NET Framework 4.8，无需 Scoop、Python 或手动运行脚本。
+**使用图形界面安装。** 只需 `agent-mail-0.3.6-windows-x64-selfextract.exe` 一个文件。发布后可从[发行页面](https://github.com/FHYQ-Dong/agent-mail/releases)下载，也可[从源码生成](scoop.md#build)。安装程序使用 Windows 的 .NET Framework 4.8，无需 Scoop、Python 或手动运行脚本。
 
 1. 双击 EXE，点击 **浏览** 或直接输入目录。首次安装默认使用 `%LOCALAPPDATA%\Agent Mail`。选择可写的空目录，或上次用自解压程序安装的目录。浏览时选中已有其他文件的目录，程序会建议使用其中的 `Agent Mail` 子目录。
 2. 按需勾选 **加入用户 PATH**，点击 **安装并配置**。程序会解压并自动配置检测到的 Codex、Claude Code 和 DeepSeek Harness。新安装默认允许在线唤醒，可能消耗模型额度。
@@ -37,16 +37,16 @@ agent-mail --version
 勾选 PATH 后请重新打开终端。未勾选时，在安装目录运行 `./agent-mail.exe tui`。重装到同一目录会保留 `data`。如果已设置 `AGENT_MAIL_DATA`，程序沿用该变量指定的绝对路径。用 `./agent-mail.exe status` 可在安装目录核对数据库位置。
 
 
-**直接解压便携 ZIP。** 把 `agent-mail-0.3.5-windows-x64.zip` 放进下载目录，先核对来源和 SHA256。
+**直接解压便携 ZIP。** 把 `agent-mail-0.3.6-windows-x64.zip` 放进下载目录，先核对来源和 SHA256。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath "$HOME/Downloads/agent-mail-0.3.5-windows-x64.zip"
+Get-FileHash -Algorithm SHA256 -LiteralPath "$HOME/Downloads/agent-mail-0.3.6-windows-x64.zip"
 ```
 
 与提供方给出的哈希一致后，解压到一个可写的空目录。保留两个程序和整个 `deepseek` 目录。
 
 ```powershell
-Expand-Archive -LiteralPath "$HOME/Downloads/agent-mail-0.3.5-windows-x64.zip" -DestinationPath "$HOME/Apps/AgentMail"
+Expand-Archive -LiteralPath "$HOME/Downloads/agent-mail-0.3.6-windows-x64.zip" -DestinationPath "$HOME/Apps/AgentMail"
 $env:Path = "$HOME/Apps/AgentMail;$env:Path"
 agent-mail --version
 ```
@@ -55,7 +55,7 @@ agent-mail --version
 
 <a id="unix"></a>
 
-**Linux / macOS。** 按 [Linux 安装步骤](scoop.md#linux) 或 [macOS 安装步骤](scoop.md#macos) 校验并解压对应架构的 `0.3.5` 包。在能运行 `agent-mail --version` 的终端继续下面的步骤。
+**Linux / macOS。** 按 [Linux 安装步骤](scoop.md#linux) 或 [macOS 安装步骤](scoop.md#macos) 校验并解压对应架构的 `0.3.6` 包。在能运行 `agent-mail --version` 的终端继续下面的步骤。
 
 <a id="auto"></a>
 

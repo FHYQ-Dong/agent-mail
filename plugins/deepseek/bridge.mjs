@@ -69,7 +69,7 @@ export function start(database, session, deliver, binary = process.env.AGENT_MAI
   })
   let listening = false, initialized = false
   const ready = request('initialize', {
-    protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'dsh-mail', version: '0.3.5' }
+    protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'dsh-mail', version: '0.3.6' }
   }).then(() => {
     initialized = true
     write({method: 'notifications/initialized', params: binary ? { listening } : {}})

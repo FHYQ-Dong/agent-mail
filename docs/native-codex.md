@@ -1,6 +1,6 @@
 # 原版 Codex 接入 Agent Mail
 
-> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.5 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+> Python 兼容实现与实验记录。下文的进程参数不适用于 Rust 接收端。Agent Mail 0.3.6 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
 
 两种方式均保留原版客户端，按需求选一种，避免对同一线程重复领取通知。均要求同一可信本地环境，已按 [README](../README.md) 配置名为 session_mail 的 MCP，并通过 register_session 注册目标邮箱。多设备加密同步由[共享服务](daemon.md)处理。启用会带来模型及工具调用，来信不能授予执行权限。
 

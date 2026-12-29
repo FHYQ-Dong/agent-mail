@@ -1,4 +1,4 @@
-# Agent Mail 0.3.5 配置样例
+# Agent Mail 0.3.6 配置样例
 
 首次接入直接运行 `agent-mail setup --auto`，再[重载客户端](../docs/getting-started.md#reload)。已成功接入时无需复制样例或重复添加同名服务。
 

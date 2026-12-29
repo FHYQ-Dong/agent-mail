@@ -425,6 +425,16 @@ fn main() -> Result<()> {
                 | device::Action::Discover
                 | device::Action::Rename { .. }),
         } => device::run(&db, command),
+        #[cfg(windows)]
+        Action::Manager {
+            command:
+                manager::Action::PrepareLogin {
+                    startup,
+                    backup,
+                    previous,
+                    target,
+                },
+        } => autostart::prepare_login(startup, backup, previous, target, data),
         Action::Manager {
             command: manager::Action::Snapshot { file },
         } => manager::snapshot(&db, &file),

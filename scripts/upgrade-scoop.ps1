@@ -55,26 +55,23 @@ $backup = Join-Path $root "persist\agent-mail-backups\$old-$uid"
 $newLink = Join-Path $app ".next-$uid"
 $previous = Join-Path $app ".previous-$uid"
 $login = $null
-if ($MigrateLoginFrom) {
-    $shell = New-Object -ComObject WScript.Shell
-    $startup = [Environment]::GetFolderPath('Startup')
-    $matchesLogin = @(Get-ChildItem -LiteralPath $startup -Filter 'Agent Mail Manager *.lnk' -File | Where-Object {
-        $shortcut = $shell.CreateShortcut($_.FullName)
-        $shortcut.Description -ceq 'Agent Mail Manager (login v1)' -and
-        $shortcut.TargetPath -eq $MigrateLoginFrom -and
-        $shortcut.Arguments -ceq ('--data-dir "'+$data+'" manager start')
-    })
-    if ($matchesLogin.Count -ne 1) { throw 'Expected exactly one matching managed login shortcut' }
-    $login = $matchesLogin[0].FullName
-}
 New-Item -ItemType Directory -Path $backup | Out-Null
 Write-Host "Backup: $backup"
-if ($login) { Copy-Item -LiteralPath $login -Destination "$backup\login.lnk" }
 $stage = Join-Path $app ".stage-$uid"
 New-Item -ItemType Directory -Path $stage | Out-Null
 Expand-Archive -LiteralPath $archive -DestinationPath $stage
 $tool = Join-Path $stage 'agent-mail.exe'
 if ((Get-MailVersion $tool) -ne $version -or (Test-Path -LiteralPath "$stage\data")) { throw 'Unexpected ZIP layout' }
+if ($MigrateLoginFrom) {
+    $startup = [Environment]::GetFolderPath('Startup')
+    & $tool --data-dir $data manager prepare-login $startup $backup $MigrateLoginFrom $exe
+    if ($LASTEXITCODE) { throw 'Cannot prepare managed login shortcut' }
+    $prepared = @(Get-ChildItem -LiteralPath $backup -Filter 'Agent Mail Manager *.lnk' -File)
+    if ($prepared.Count -ne 1) { throw 'Expected one staged login shortcut' }
+    $login = Join-Path $startup $prepared[0].Name
+    $originalHash = (Get-FileHash -LiteralPath "$backup\login.lnk").Hash
+    $newHash = (Get-FileHash -LiteralPath $prepared[0].FullName).Hash
+}
 Copy-Item -LiteralPath $install -Destination (Join-Path $stage ($meta+'install.json'))
 Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $stage ($meta+'manifest.json'))
 New-Item -ItemType Junction -Path "$stage\data" -Target $persist | Out-Null
@@ -104,19 +101,15 @@ try {
     }
     if ((Get-MailVersion $exe) -ne $version -or (Get-MailJunction $data) -ne $persist) { throw 'Switch verification failed' }
     if ($login) {
-        $link = $shell.CreateShortcut($login)
-        $link.TargetPath = $exe
+        if ((Get-FileHash -LiteralPath $login).Hash -ne $originalHash) { throw 'Login shortcut changed' }
+        Copy-Item -LiteralPath $prepared[0].FullName -Destination $login -Force
         $loginChanged = $true
-        $link.Save()
-        $check = $shell.CreateShortcut($login)
-        if ($check.TargetPath -ne $exe -or $check.Arguments -cne ('--data-dir "'+$data+'" manager start')) {
-            throw 'Shortcut verification failed'
-        }
+        if ((Get-FileHash -LiteralPath $login).Hash -ne $newHash) { throw 'Shortcut verification failed' }
     }
     if ($running -and !(Invoke-MailManager $exe 'start')) { throw 'Manager restart failed' }
     if ((Invoke-MailManager $exe 'status') -ne $running) { throw 'Manager state mismatch' }
 } catch {
-    if ($loginChanged) { Copy-Item -LiteralPath "$backup\login.lnk" -Destination $login -Force }
+    if ($loginChanged -and (Get-FileHash -LiteralPath $login -ErrorAction SilentlyContinue).Hash -eq $newHash) { Copy-Item -LiteralPath "$backup\login.lnk" -Destination $login -Force }
     if ($switched -and (Get-MailJunction $current) -eq $dest) {
         Rename-Item -LiteralPath $current -NewName (Split-Path $newLink -Leaf)
         Rename-Item -LiteralPath $previous -NewName 'current'

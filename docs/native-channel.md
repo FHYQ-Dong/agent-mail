@@ -1,6 +1,6 @@
 # Rust 原生 Channel 与共享同步
 
-> Agent Mail 0.3.5 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+> Agent Mail 0.3.6 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
 
 安装后使用同一个 agent-mail 程序。只在可信本地环境中共享数据库。Claude Code、DSH 和 Codex 应填写相同的数据目录，每个原生会话使用独立的 stdio 连接。切换、分叉或恢复为其他会话后重建连接。以下分别说明持久配置和临时测试。持久配置会修改对应宿主的设置。
 

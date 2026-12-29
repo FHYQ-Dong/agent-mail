@@ -1,6 +1,6 @@
 # DeepSeek Harness 实际宿主验收
 
-> 验收记录，测试版本和结果按当时环境保留。Agent Mail 0.3.5 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
+> 验收记录，测试版本和结果按当时环境保留。Agent Mail 0.3.6 当前接入见[安装指南](getting-started.md)和[配置样例](../examples/README.md)。
 
 ## 手动打开会话与原生管理器
 

@@ -15,6 +15,14 @@ pub enum Action {
     Run,
     /// Save a consistent local SQLite snapshot before an upgrade
     Snapshot { file: std::path::PathBuf },
+    #[cfg(windows)]
+    #[command(hide = true)]
+    PrepareLogin {
+        startup: std::path::PathBuf,
+        backup: std::path::PathBuf,
+        previous: std::path::PathBuf,
+        target: std::path::PathBuf,
+    },
     /// Report manager state and mailbox counts
     Status,
     /// Stop only this manager, leaving host-owned sync intact

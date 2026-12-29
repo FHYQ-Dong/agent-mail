@@ -1,6 +1,6 @@
 # 跨设备批量同步
 
-> Agent Mail 0.3.5 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
+> Agent Mail 0.3.6 · [安装指南](getting-started.md) · [配置样例](../examples/README.md)
 
 同一个本地数据库中的两个邮箱可以直接收发。只有远端邮箱的消息和处理确认进入 sync_out。共享目录和在线核对也可能独立触发网络请求，因此开启跨设备同步时，即使本地邮箱彼此通信，后台仍可能联网。需要完全离线运行时可暂停同步。
 
