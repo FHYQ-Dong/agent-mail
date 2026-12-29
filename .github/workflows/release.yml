@@ -30,6 +30,7 @@ jobs:
           cargo test --manifest-path native/Cargo.toml --locked --release
           if ($LASTEXITCODE) { throw 'Tests failed' }
           ./scripts/package-scoop.ps1 -Toolchain msvc -ReleaseBase "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:APP_VERSION"
+          ./scripts/test-selfextract.ps1 -Installer "dist/windows/agent-mail-$env:APP_VERSION-windows-x64-selfextract.exe"
       - name: Build Linux
         if: runner.os == 'Linux'
         run: |
@@ -61,6 +62,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          sha256sum scoop/*.zip linux/*.tar.gz macos/*.tar.gz | sed -E 's#  (scoop|linux|macos)/#  #' > SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 5
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes scoop/* linux/* macos/* SHA256SUMS
+          sha256sum scoop/*.zip windows/*-selfextract.exe linux/*.tar.gz macos/*.tar.gz | sed -E 's#  (scoop|windows|linux|macos)/#  #' > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 6
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes scoop/*.zip scoop/agent-mail.json windows/*-selfextract.exe linux/* macos/* SHA256SUMS

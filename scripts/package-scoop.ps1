@@ -52,3 +52,4 @@ if ($ReleaseBase) {
 } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $dest 'agent-mail.json') -Encoding utf8NoBOM
 Copy-Item scripts/install-scoop.ps1,scripts/upgrade-scoop.ps1 $dest -Force
 Write-Host "Package $file"
+& (Join-Path $PSScriptRoot 'package-selfextract.ps1') -PackageDirectory $dest

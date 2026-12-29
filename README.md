@@ -4,21 +4,31 @@
 
 让 Codex、Claude Code 和 DeepSeek Harness 的会话通过本机邮箱异步收发、回复和确认。Rust 客户端支持 Windows x64、Linux x86_64 / ARM64、macOS Apple Silicon / Intel。运行客户端无需 Python，本机使用不需要 Worker。
 
-## Agent Mail 0.3.5
+## 快速开始 · Agent Mail 0.3.5
 
-[安装或从源码构建](docs/getting-started.md#install) · [三种宿主的配置样例](examples/README.md) · [终端控制台](docs/tui.md) · [升级与数据备份](docs/scoop.md)
+**按你的情况选一行。** 自动接入会配置检测到的客户端。新安装默认允许在线会话自动唤醒，可能消耗模型额度。旧版用户先看[升级与授权](docs/scoop.md#upgrade)。
 
-Rust 客户端、Python 兼容包和 DSH 插件统一使用 `0.3.5`。下载时请核对发行资产与 `agent-mail --version`。公开 Scoop bucket 跟随已发布并校验过的 Windows 发行包，可能落后于源码。
+| 当前情况 | 操作 |
+|---|---|
+| 已装 0.3.5，尚未配置客户端 | 运行 `agent-mail setup --auto` |
+| Windows 已安装 Scoop | [添加官方项目 bucket 并安装](docs/getting-started.md#scoop) |
+| Windows 希望用图形界面选择目录 | 双击[自解压安装程序](docs/getting-started.md#selfextract)，选择目录，点击 **安装并配置** |
+| 只有 Windows 便携 ZIP | 按[便携版步骤](docs/getting-started.md#portable)直接解压 |
+| Linux 或 macOS | 见 [Linux](docs/scoop.md#linux) 和 [macOS](docs/scoop.md#macos) |
 
-**Windows x64** 在仓库根目录用 PowerShell 7 构建并安装到用户级 Scoop。已有 ZIP 也可以直接解压，保留两个程序和整个 `deepseek` 目录。Linux、macOS 见[分平台安装](docs/scoop.md)。
+公开 [Scoop 清单](bucket/agent-mail.json)可能落后于源码。只接入 [Codex](docs/getting-started.md#codex)、[Claude Code](docs/getting-started.md#cc) 或 [DSH](docs/getting-started.md#dsh) 时，用 Scoop 或便携 ZIP 安装，按对应客户端说明配置。
+
+接入成功后重新打开客户端。VS Code 请执行 `Developer: Reload Window`。打开两个新会话，按[第一次收发](docs/getting-started.md#test)验证。已配置的用户平时直接启动客户端即可。
+
+**日常检查**可以在已加入 PATH 的终端运行，无需定义路径变量。
 
 ~~~powershell
-./scripts/package-scoop.ps1
-./dist/scoop/install-scoop.ps1
 agent-mail --version
-agent-mail setup --auto
-agent-mail tui --lang zh-CN
+agent-mail status
+agent-mail tui
 ~~~
+
+[三种宿主的配置样例](examples/README.md) · [终端控制台](docs/tui.md) · [升级与数据备份](docs/scoop.md)
 
 | 任务 | 当前入口 |
 |---|---|
@@ -26,7 +36,7 @@ agent-mail tui --lang zh-CN
 | 默认唤醒 | 已接入的在线会话默认开启，可能消耗模型额度。按 **1 → W → D → Y** 单独关闭，**4 → X → Y** 全部暂停 |
 | Codex CLI / VS Code | 自动登记已观察到的本机线程。普通 CLI 需要本机 daemon，可用 `agent-mail codex` 启动独立桥接 |
 | Claude Code | 普通 `claude` 提供手动工具。[主动通知](docs/getting-started.md#cc)使用 `agent-mail launch claude`，需接受宿主的 Channel 提示 |
-| DeepSeek Harness | [自动配置已有交互式 Profile](docs/getting-started.md#dsh)，只绑定已加载的普通会话 |
+| DeepSeek Harness | [首次打开前预置交互式 Profile 补丁](docs/getting-started.md#dsh)，只绑定已加载的普通会话 |
 | 收发和确认 | [完成一次测试往返](docs/getting-started.md#test)。历史页 P 筛选待确认，A 标记完成，W 请求一次提醒 |
 | 提醒策略和额度 | 邮箱页 S 设置。默认取读或回复后停止提醒，完成后单独 ACK。B 调整 Codex 每会话和全库滚动小时额度，新库默认 10 和 60 |
 | 连接状态和后台同步 | 邮箱页 O 筛选已连接，M 启停 Manager，A 切换登录自启。Manager 不自动打开会话 |
@@ -43,7 +53,7 @@ agent-mail wake limits
 agent-mail manager status
 ~~~
 
-[Codex 唤醒与恢复](docs/rust-wake.md) · [CC 与 DSH 接入](docs/native-channel.md) · [跨平台测试](docs/wake-cross.md) · [同步请求合并](docs/sync-optimization.md) · [MIT 许可](LICENSE)
+[Codex 唤醒与恢复](docs/rust-wake.md) · [三端高级配置](docs/advanced-setup.md) · [CC 与 DSH 接入](docs/native-channel.md) · [跨平台测试](docs/wake-cross.md) · [同步请求合并](docs/sync-optimization.md) · [MIT 许可](LICENSE)
 
 ## Python 参考实现和历史实验
 
@@ -67,9 +77,9 @@ agent-mail log --mailbox title:Mail-A --follow
 
 在 Windows PowerShell 7 运行 `./scripts/verify.ps1` 可执行核心检查。更多组合及真实客户端测试见 [验收脚本与记录](docs/VALIDATION.md)。
 
-## 快速开始
+## Python 参考实现的开发环境
 
-需要 uv。项目开发环境固定 Python 3.11。以下命令从仓库根目录运行。
+以下命令仅用于开发和测试 Python 参考实现。使用 uv 和 Python 3.11，从仓库根目录运行。
 
 ```powershell
 uv sync --locked

@@ -24,6 +24,37 @@ def junction(link, target):
     )
 
 
+def test_install(root, package, auto):
+    # Mock only Scoop extraction. Never invoke a real package manager or client.
+    home = root / "user"
+    home.mkdir()
+    (root / "dsh.cmd").write_text("@exit /b 1\n", encoding="ascii")
+    env = dict(os.environ, SCOOP=str(root), USERPROFILE=str(home), HOME=str(home),
+               APPDATA=str(home), CODEX_HOME=str(home / "codex"), PATH=str(root),
+               AM_INSTALL=str((package / "install-scoop.ps1").resolve()))
+    for key in ("DSH_HOME", "AGENT_MAIL_DATA"):
+        env.pop(key, None)
+    cmd = r"""
+function scoop {
+    $manifest = Get-Content -LiteralPath $args[-1] -Raw | ConvertFrom-Json
+    $zip = ([uri]$manifest.architecture.'64bit'.url).LocalPath
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, "$env:SCOOP/apps/agent-mail/current")
+    $global:LASTEXITCODE = 0
+}
+& $env:AM_INSTALL""" + (" -AutoSetup" if auto else "")
+    subprocess.run([shutil.which("pwsh"), "-NoProfile", "-Command", cmd], cwd=root,
+                   env=env, check=True, timeout=30, stdout=subprocess.DEVNULL)
+    assert (root / "apps/agent-mail/current/agent-mail.exe").is_file()
+    profiles = home / ".dsh/profiles"
+    if auto:
+        patches = sorted(profiles.glob("*/cordis.patch.yml"))
+        assert [p.parent.name for p in patches] == ["desktop", "tui", "web"]
+        assert all("autoBind: true" in p.read_text(encoding="utf8") for p in patches)
+    else:
+        assert not profiles.exists()
+    print("PASS isolated local install, AutoSetup =", auto, flush=True)
+
+
 def test_upgrade(root, previous, package, mode):
     def run(binary, *args):
         return subprocess.check_output([binary, *args], timeout=15, text=True).strip()
@@ -102,6 +133,9 @@ if __name__ == "__main__":
     parser.add_argument("--package", type=Path, default=Path("dist/scoop"))
     parser.add_argument("--legacy", type=Path)
     args = parser.parse_args()
+    for auto in (False, True):
+        with tempfile.TemporaryDirectory(prefix="agent-mail-setup-") as tmp:
+            test_install(Path(tmp).resolve(), args.package, auto)
     if args.legacy:
         with tempfile.TemporaryDirectory(prefix="agent-mail-legacy-") as tmp:
             test_upgrade(Path(tmp).resolve(), args.legacy, args.package, "off")

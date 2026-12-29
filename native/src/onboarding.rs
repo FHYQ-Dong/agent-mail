@@ -147,16 +147,21 @@ fn dsh(root: &Path, exe: &Path, db: &Path, apply: bool) -> Result<()> {
     let mut edits = vec![];
     for profile in ["desktop", "web", "tui"] {
         let dir = root.join("profiles").join(profile);
-        if !dir.is_dir() {
-            continue;
-        }
+        // DSH owns package.json and its application bundles. Only seed the user
+        // patch so its first launch can still initialize the shipped template.
         let path = dir.join("cordis.patch.yml");
         let old = Edit::read(&path)?;
         let new = merge_patch(old.as_deref().unwrap_or_default(), &plugin, exe, db)
             .with_context(|| format!("Check {}", path.display()))?;
         println!(
             "DSH {profile}: {} {}",
-            if old.as_ref() == Some(&new) {
+            if !dir.join("package.json").is_file() {
+                if profile == "tui" {
+                    "patch only (requires a TUI profile)"
+                } else {
+                    "first-launch patch"
+                }
+            } else if old.as_ref() == Some(&new) {
                 "configured"
             } else {
                 "autoBind"
@@ -165,10 +170,6 @@ fn dsh(root: &Path, exe: &Path, db: &Path, apply: bool) -> Result<()> {
         );
         edits.push(Edit::new(path, old, new));
     }
-    ensure!(
-        !edits.is_empty(),
-        "Open a DSH interactive Profile once, then retry"
-    );
     if apply {
         wake::apply(edits)?;
     }
@@ -218,7 +219,25 @@ pub fn configure(
     if host == Some("claude") || (host.is_none() && program("claude").is_some()) {
         run("Claude Code", claude(exe, db.parent().unwrap(), apply));
     }
-    if host == Some("dsh") || (host.is_none() && dsh_root.join("profiles").is_dir()) {
+    if host == Some("dsh")
+        || (host.is_none()
+            && (program("dsh").is_some()
+                || env::var_os("DSH_HOME").is_some()
+                || dsh_root.join("profiles").is_dir()
+                || (cfg!(windows)
+                    && ["deepseek-harness", "deepseek-harness-pre"]
+                        .iter()
+                        .any(|app| {
+                            let scoop = env::var_os("SCOOP")
+                                .map(PathBuf::from)
+                                .unwrap_or_else(|| home.join("scoop"));
+                            scoop
+                                .join("apps")
+                                .join(app)
+                                .join("current/DeepSeek Harness.exe")
+                                .is_file()
+                        }))))
+    {
         run("DSH", dsh(&dsh_root, exe, db, apply));
     }
     if !failures.is_empty() {
@@ -242,6 +261,36 @@ pub fn configure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn first_launch_prepares_only_user_patches() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let base = temp.path();
+        std::fs::create_dir(base.join("deepseek"))?;
+        std::fs::write(base.join("deepseek/index.mjs"), "")?;
+        let root = base.join("new home");
+        let setup = |apply| {
+            dsh(
+                &root,
+                &base.join("agent-mail"),
+                &base.join("agent-mail.sqlite3"),
+                apply,
+            )
+        };
+        setup(false)?;
+        assert!(!root.exists());
+        setup(true)?;
+        setup(true)?;
+        let profiles = root.join("profiles");
+        assert_eq!(profiles.read_dir()?.count(), 3);
+        for name in ["desktop", "web", "tui"] {
+            let dir = profiles.join(name);
+            assert_eq!(dir.read_dir()?.count(), 1);
+            let patch = std::fs::read_to_string(dir.join("cordis.patch.yml"))?;
+            assert_eq!(patch.matches("id: agent-mail").count(), 1);
+            assert!(patch.contains("autoBind: true") && !patch.contains("wakeSessions"));
+        }
+        Ok(())
+    }
     #[test]
     fn preserves_profiles_and_rejects_conflicts() -> Result<()> {
         let merge = |s: &str| {

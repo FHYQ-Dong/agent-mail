@@ -1,8 +1,19 @@
 # Keep this file beside the generated manifest and zip. No remote publication required.
+[CmdletBinding()]
+param([switch]$AutoSetup)
 $ErrorActionPreference='Stop'
+function Invoke-AgentMailClientSetup([string]$RootPath) {
+    $binary = Join-Path $RootPath 'apps/agent-mail/current/agent-mail.exe'
+    Write-Host 'Configuring detected clients. Online wake may consume model quota.'
+    & $binary setup --auto
+    if ($LASTEXITCODE) {
+        throw 'Agent Mail is installed. Client setup was incomplete. Review the errors above and retry agent-mail setup --auto.'
+    }
+}
 $root = if ($env:SCOOP) { $env:SCOOP } else { Join-Path $HOME 'scoop' }
 if (Test-Path -LiteralPath (Join-Path $root 'apps/agent-mail/current/agent-mail.exe')) {
     & (Join-Path $PSScriptRoot 'upgrade-scoop.ps1') -ScoopRoot $root
+    if ($AutoSetup) { Invoke-AgentMailClientSetup $root }
     return
 }
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'agent-mail.json') -Raw | ConvertFrom-Json
@@ -22,3 +33,4 @@ try {
     Remove-Item -LiteralPath $local -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $temp.FullName -ErrorAction SilentlyContinue
 }
+if ($AutoSetup) { Invoke-AgentMailClientSetup $root }

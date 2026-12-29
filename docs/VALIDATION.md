@@ -4,13 +4,25 @@
 
 Windows x64 静态 CRT 构建的 `agent-mail --version` 和 Python 安装包元数据均为 `0.3.5`。核对了本地 Scoop 清单中的版本与 ZIP 的 SHA-256，确认归档内的可执行文件与构建输出一致，DSH 插件报告的客户端版本为 `0.3.5`。
 
-Rust 常规测试通过 76 项，默认忽略 1 项，本轮未单独运行该项。Python 测试通过 77 项，Worker 和 DSH 的 Bun 测试通过 34 项。Ruff 和 Rust 格式检查通过。
+用[自解压安装测试](scoop.md#build)验证了本地单文件 EXE 和独立打包目录生成的 EXE。测试在 .NET Framework 中加载安装程序，驱动中英文窗口的实际按钮，覆盖取消、拒绝无关非空目录、中文和空格路径、未发现客户端后重试及重装保留数据。锁住第二个可执行文件时，第一个文件恢复到旧内容。DSH 同名配置冲突时保留原文件，解决冲突后重试成功。
+
+自动配置在临时用户目录中运行真实 Rust 客户端，核对 Codex 和 DSH 写入的路径。Claude Code 通过命令替身检查注册参数。测试还检查已有安装目录、外部数据路径提示和 PATH 去重，未改写当前用户的 PATH。离屏布局检查通过，未手动操作系统文件夹选择框。远程桌面断开时无法生成有效的最终窗口截图。
+
+Rust 常规测试通过 77 项，默认忽略 1 项，本轮未单独运行该项。Python 测试通过 77 项，Worker 和 DSH 的 Bun 测试通过 34 项。Ruff 和 Rust 格式检查通过。
 
 [配置样例](../examples/README.md)中的 Codex TOML 和 Claude Code JSON 解析通过。DSH 补丁替换为本地测试路径后通过 `dsh web --patch <补丁路径> --dump-config` 检查。另在临时用户目录连续两次执行真实 Claude Code 用户级注册与 DSH Web 配置，确认没有重复注册，DSH 能读回插件和自动绑定。未使用真实模型验证 Claude Code 账号的 Channel 授权。
 
 从本轮 Windows ZIP 解压运行中英文 80×24 伪终端。第 4 页 F 预览未改文件，A、Y 应用后写入隔离 DSH Profile。O、E、X 分别切换在线默认开启、仅指定、全部暂停。第 1 页 W、D、Y 和 W、I、Y 的禁止与跟随默认均通过 CLI 读回。
 
 Codex 0.180.0 使用真实 App Server、交互启动器和普通 CLI 配合模拟模型。验证显式禁止期间不触发，恢复默认后收信、回复和确认，忙碌时延后，重开原线程补收离线邮件。普通 CLI 的 Windows 探针允许隔离 daemon 在独立进程中运行，退出后回收临时包的残留进程。CC 和 DSH 的原生 Channel 测试确认禁止时不领取邮件，恢复默认后收到通知。
+
+首次接入在全新 DSH_HOME 中验证。预览没有创建目录，应用后只预置 desktop、web、tui 的用户补丁。使用 Windows ZIP 中的原始插件和 DSH 0.3.0-rc.5，Electron 首次启动生成应用清单并自动登记 DeepSeek 邮箱，Web 日志确认插件加载。Desktop 更新器报告了独立错误，未阻止邮箱登记。两个发行包都没有内置 tui 模板，使用 Web 清单构造名为 tui 的测试 Profile 后验证了补丁合并，未验证实际终端应用。
+
+运行 `uv run --locked python scripts/probe_scoop_upgrade.py <旧版程序路径>`。隔离测试模拟 Scoop 解压并调用实际安装脚本，验证省略 `-AutoSetup` 不配置宿主、选用时仅凭 PATH 中的 dsh 入口即可预置三个补丁。另行通过本地升级入口加 `-AutoSetup` 验证配置指向 current。原有 Manager 开关、快照、运行中的 MCP 和回滚测试通过。
+
+用 0.3.4-dev.6 复测上述五种安装与升级场景。另在临时用户目录实际执行[便携版步骤](getting-started.md#portable)，验证含空格路径的解压、版本、独立数据目录和 DSH 插件预置。PowerShell 中的 Scoop 命令和项目虚拟环境内的 Python 兼容入口需要分开验证。
+
+用 0.3.5 的两个独立 MCP 进程及临时数据库走通[第一次收发](getting-started.md#test)，覆盖唯一标题查找、同一请求重试、取读、关联回复和双方确认。加入第三个同名邮箱后，按示例检查的调用方检测到多个候选并停止。这里验证的是工具行为，具体模型是否遵循提示取决于宿主和模型。
 
 以下历史记录保留对应的版本与测试结果。
 
